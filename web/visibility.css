@@ -1,0 +1,98 @@
+/* Keep row controls in one column even at the narrowest split width. */
+.rowTools{display:grid;flex:none;justify-items:center}
+.row .rowTools button{width:28px;min-height:30px;margin:0}
+.rowTools [data-visibility]{color:var(--muted)}
+.rowTools [data-visibility]:hover,.rowTools [data-visibility]:focus-visible{color:var(--acc);background:#17614e12}
+@media(pointer:coarse){.row .rowTools button{width:36px;min-height:36px}}
+.v-tag,#onlyHidden{font-size:12px;border-radius:6px;background:#f4ede4;color:#864020;padding:1px 6px;white-space:nowrap}
+#onlyHidden{border:1px solid #e6d6c6;min-height:26px;padding:2px 7px}
+#onlyHidden[aria-pressed=true]{color:white;background:var(--acc);border-color:var(--acc)}
+#onlyHidden[aria-pressed=true]::after{content:'×';font-size:16px;line-height:1}
+.head .line:has(#onlyHidden:not([hidden])){flex-wrap:wrap;gap:4px}
+@container results (min-width:375px){.head .line:has(#onlyHidden:not([hidden])) #total{margin:0 4px}.head #onlyHidden{margin-right:auto}}
+@container results (max-width:374px){.head #onlyHidden{order:1;margin-right:50%}}
+#visibilityWarning,#vError{font-size:13px;margin:8px 0;color:var(--rust)}
+#manageVisibility{width:100%;justify-content:space-between;padding:12px 0;color:var(--acc);border-top:1px solid var(--line)}
+#visibility{width:min(94vw,540px);padding:0 22px;overflow-wrap:anywhere;overscroll-behavior:contain}
+#visibility .line,#vFooter{background:var(--bg);position:sticky;z-index:1}
+#visibility .line{top:0;padding:14px 0 10px;border-bottom:1px solid var(--line);margin-bottom:14px}
+#visibility #vHeading{outline:none}
+#visibility[aria-busy=true] :is(#vBody,#vFooter){pointer-events:none;opacity:.65}
+#vFooter{bottom:0;display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px;margin-top:14px;padding:12px 0;border-top:1px solid var(--line)}
+#vFooter:empty{display:none}
+#visibility .btn:not(.primary){color:var(--acc)}
+.v-filename,.v-location,.v-pick small,.v-entry small{display:block}
+.v-filename{font-size:16px}
+.v-hint{color:var(--sub);font-size:13px;line-height:1.7}
+#visibility .v-hint{margin:8px 0 12px}
+.v-info{padding:12px;border-radius:8px;background:var(--faint);font-size:13px}
+#visibility .v-info p{margin:4px 0;color:var(--sub)}
+.v-info .btn{background:var(--tint);min-height:30px;margin-top:6px}
+.v-pick{display:block;width:100%;padding:10px 4px;border-top:1px solid var(--line);text-align:left;overflow-wrap:anywhere}
+.v-pick:hover{background:var(--faint)}
+.v-rule{border-top:1px solid var(--line)}
+.v-rule summary{padding:13px 0;cursor:pointer;color:var(--acc);font-weight:600}
+.v-entry{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;font-size:13px}
+.v-entry+.v-entry{border-top:1px solid var(--line)}
+.v-entry .btn{padding:0 6px;font-size:13px}
+.v-preview{max-height:36dvh;overflow:auto;overscroll-behavior:contain;padding:0 0 0 32px;font-size:13px}
+.v-preview li{padding:6px 0}
+.v-preview li::marker{color:var(--muted)}
+@media(max-width:480px){#visibility{padding:0 14px}#vFooter .btn{padding:0 8px}}
+.head .line:has(#onlyHidden:not([hidden])) .picker{min-width:0;flex:0 1 auto}
+.head .line:has(#onlyHidden:not([hidden])) #categoryLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.v-entry .v-buttons{display:grid;flex:none}
+.v-entry .v-buttons .btn+button{color:var(--sub)}
+
+/* Folder rules share the visibility dialog with file exceptions. */
+#visibility{width:min(94vw,564px);scroll-padding-block:76px}
+#vBody button:focus-visible,#vBody input:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.v-folder-shortcut,.v-folders-bar,.v-branch,.v-scope,.v-check,.v-folder-controls,.v-picked{display:flex;align-items:center;gap:8px}
+.v-folder-shortcut,.v-folders-bar,.v-scope{justify-content:space-between}
+.v-folder-shortcut{width:100%;border-radius:10px;margin:16px 0;padding:11px 14px;text-align:left;color:var(--acc);background:var(--faint);border:1px solid var(--line)}
+.v-folder-shortcut:hover{background:var(--tint);border-color:#b5d3c6}
+.v-folder-shortcut small,.v-scope small,.v-rule summary small,.v-file small{display:block;margin-top:2px;font-size:13px;font-weight:400;color:var(--sub)}
+.v-arrow{font-size:23px;line-height:1}
+.v-section{display:block;margin:22px 0 10px}
+.v-folders-bar{margin:10px 0}
+#visibility .v-add{background:var(--tint);font-weight:600}
+.v-add::before{content:'＋';font-size:16px;line-height:1}
+.v-search{width:100%;min-height:40px;background:var(--faint);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.v-picked{margin-block:8px;flex-wrap:wrap;gap:6px;max-height:12dvh;overflow:auto}
+.v-chip{font-size:12px;background:var(--tint);color:var(--acc);padding:4px 8px;border-radius:6px;text-align:left;max-width:100%}
+.v-tree,.v-file-list,.v-scopes,.v-saved{overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;max-height:36dvh}
+.v-scopes{max-height:24dvh}
+.v-saved{margin-top:12px;font-size:13px;color:var(--sub)}
+.v-picked-count{margin-right:auto;align-self:center;color:var(--sub);font-size:13px}
+.v-branch{border-radius:6px;gap:2px}
+.v-branch:hover{background:var(--faint)}
+.v-branch:has(input:checked){background:var(--tint)}
+.v-check{cursor:pointer;min-height:40px;gap:9px;font-size:14px;min-width:0}
+.v-check input{margin:0;flex:none;width:16px;height:16px;accent-color:var(--acc);cursor:pointer}
+.v-branch label{flex:1;padding:6px 8px}
+.v-branch small{margin-left:auto;flex:none;color:var(--sub);white-space:nowrap}
+.v-branch label:has(:disabled){cursor:default;color:var(--muted)}
+.v-expand,.v-space{width:30px;flex:none;height:36px}
+.v-expand{font:20px/1 var(--sans);color:var(--sub);border-radius:6px}
+.v-expand:hover{background:#17614e12}
+.v-scope{padding-block:6px}
+.v-scope+.v-scope{border-top:1px solid var(--line)}
+.v-scope strong{font-size:16px}
+.v-scope label{white-space:nowrap;flex:none;color:var(--sub)}
+.v-impact{margin:12px 0 14px;background:#edf6f1;color:#225b4a;padding:14px 16px;border-radius:10px;font-size:13px}
+.v-impact strong{display:block;font-size:18px;margin-bottom:4px}
+.v-file-preview summary{cursor:pointer;color:var(--acc);padding:6px 0;font-weight:600}
+.v-file,.v-file-list .v-entry{padding:9px 2px;border-bottom:1px solid var(--line);font-size:13px}
+.v-file small{font-size:12px;color:var(--muted)}
+.v-folder-controls{gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.v-folder-controls button{background:var(--faint)}
+.v-folder-controls button:hover{background:var(--tint)}
+.v-members{margin-bottom:14px}
+@media(max-width:480px){
+ .v-scope{align-items:flex-start;flex-wrap:wrap;gap:0}
+ .v-scope strong{font-size:14px}
+ .v-impact{padding:10px 12px}
+ .v-impact strong{font-size:16px}
+ .v-folder-controls button{padding:0 8px}
+ .v-branch .v-check{font-size:13px;gap:6px}
+}

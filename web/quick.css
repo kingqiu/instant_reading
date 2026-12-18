@@ -1,0 +1,26 @@
+#quickBar,#quickSaved{
+ position:fixed;z-index:200;display:flex;align-items:center;gap:3px;background:#163e34;color:white;
+ border-radius:10px;padding:4px;font:500 14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+ box-shadow:0 4px 19px #0b312b30,0 0 0 1px #162f2824
+}
+#quickBar[hidden],#quickSaved[hidden]{display:none}
+#quickBar button,#quickSaved button{display:inline-flex;align-items:center;justify-content:center;gap:6px;color:#fff;
+ background:none;min-height:36px;padding:6px 13px;white-space:nowrap;font:inherit;border-radius:7px}
+#quickBar button+button{border-left:1px solid #ffffff42}
+#quickBar button:hover,#quickSaved button:hover,#quickBar button:focus-visible{background:#ffffff21}
+#quickSaved{bottom:22px;left:50%;transform:translateX(-50%);max-width:94vw;width:max-content;padding:6px 12px 6px 17px;gap:12px}
+#quickSaved button{color:#c6f9dc;text-decoration:underline;text-underline-offset:4px}
+#quickEditor{margin:0;inset:auto;position:fixed;max-width:calc(100vw - 16px);width:390px;padding:18px;max-height:88dvh;border-radius:14px}
+#quickEditor::backdrop{background:rgba(18,45,35,.12)}
+#quickEditor h2{font:600 17px/1.45 system-ui;margin:0 0 4px}
+#quickEditor small{color:var(--muted);display:block;white-space:nowrap;direction:rtl;text-align:left;overflow:hidden;text-overflow:ellipsis}
+#quickEditor blockquote{margin:12px 0;background:var(--faint);padding:10px 12px;border-left:3px solid var(--acc);font:15px/1.65 var(--serif);white-space:pre-wrap;overflow-wrap:anywhere;max-height:20vh;overflow:auto}
+#quickIdea{width:100%;resize:vertical;min-height:95px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui;padding:9px 12px}
+#quickEditor p{color:var(--muted);font-size:13px;line-height:1.6;margin:6px 0 12px}
+.quickFoot{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.quickFoot button{color:var(--acc);padding:6px 8px}
+.quickFoot .primary{margin-left:auto;color:white;background:var(--acc);padding:8px 18px}
+#parallel .pairScroll .mineQuote{background:#5acfa838;border-bottom:2px solid #309878}
+#parallel .pairScroll .mineTool{display:flex;max-width:100%;margin-top:6px;gap:8px;padding:4px 10px;background:var(--tint);font:500 14px/1.55 system-ui}
+#parallel .mineTool::before{content:attr(data-label) " ›"}
+#parallel .mineTool::after{content:attr(data-preview);color:var(--ink);text-overflow:ellipsis;overflow:hidden}

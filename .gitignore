@@ -1,0 +1,41 @@
+# Local Python and macOS artifacts
+.DS_Store
+._*
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+*.app/
+*.scpt
+*.log
+*.bak
+*.tmp
+*.zip
+*.dmg
+.vscode/
+.idea/
+# Local credentials, configuration and browser state
+.env
+.env.*
+*.pem
+*.p12
+*.key
+*.token
+session
+launch.lock
+本机设置.json
+obsidian.json
+local_settings.*
+# Notes, backups, reading state and browser test outputs
+.obsidian/
+.trash/
+.reading-index.json
+保存前备份/
+浏览偏好/
+playwright-report/
+test-results/
+tests/tmp*/
+work/
+vault/

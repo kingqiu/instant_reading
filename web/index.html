@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-Hans"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>轻阅 · 笔记工作台</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/web/style.css">
+<script defer src="/web/vendor/marked.umd.js"></script><script defer src="/web/render.js"></script><link rel="stylesheet" href="/web/quick.css">
+<link rel="stylesheet" href="/web/visibility.css">
+<script defer src="/web/resident.js"></script>
+<script defer src="/web/selection.js"></script><script defer src="/web/minutes-people.js"></script><script defer src="/web/minutes.js"></script><script defer src="/web/app.js"></script><script defer src="/web/quick.js"></script>
+<script defer src="/web/visibility.js"></script>
+</head><body>
+<header id="topbar"><div class="wrap"><button id="brand" class="brand"><svg viewBox="0 0 36 36" class="logo" aria-hidden="true"><rect width="36" height="36" fill="#195c4c" rx="11"/><path d="M6 13l10 4v11L6 24zm24 0l-10 4v11l10-4z" fill="#fffbe7"/><path d="M8 11l9 3 8-8-7 5z" fill="#efc27c"/><circle cx="12" cy="8" r="2.4" fill="#efc27c"/></svg>轻阅</button>
+<nav aria-label="主导航"><button data-tab="home">笔记库</button><button data-tab="recent">最近打开</button><button data-tab="star">我的星标</button></nav>
+<label class="search"><span data-i="search"></span><input type="search" id="query" autocomplete="off" aria-label="搜索标题、路径和正文" placeholder="搜索笔记与正文"><kbd>⌘ K</kbd></label>
+<div class="session">
+<button id="refresh" title="重新检查文件变化" class="sync"><span data-i="rotate"></span><span id="live">连接中</span></button>
+<button id="continue" class="btn" hidden>续读</button>
+<button id="menu" class="square" aria-label="本机索引与帮助" title="本机索引与帮助" aria-haspopup="dialog"><span data-i="more"></span></button>
+</div></div></header>
+<main id="workspace">
+<section id="home" aria-label="资料列表">
+<div class="head">
+<div class="line"><h2 id="listName">最近更新</h2><span id="total" aria-live="polite"></span>
+<button id="onlyHidden" hidden aria-pressed="false"></button>
+<button class="picker" id="category" aria-haspopup="dialog"><span id="categoryLabel">分类</span><span data-i="down"></span></button>
+<button id="options" aria-label="搜索范围和排序" title="搜索、排序与管理平时不显示" class="square" aria-haspopup="dialog"><span data-i="options"></span></button></div>
+<p id="visibilityWarning" role="alert" hidden></p>
+<div class="modes"><select id="channel" aria-label="检索内容"><option value="all">全部内容</option><option value="body">正文</option><option value="note">标注</option><option value="idea">我的想法</option></select><select id="viewMode" aria-label="结果视图"><option value="group">按文章</option><option value="file">按文件</option></select></div>
+<div id="filters" class="switch" aria-label="按类型筛选"></div>
+</div>
+<div id="rows" tabindex="0" aria-label="搜索结果"><div class="empty">正在读取笔记库…</div></div>
+</section>
+<div id="splitter" role="separator" aria-orientation="vertical" aria-label="调整资料列表宽度"
+ aria-controls="home reader" tabindex="0" title="左右拖动分隔线调整宽度，双击恢复默认"></div>
+<section id="reader" aria-label="阅读区">
+<div id="idle" class="empty"><span data-i="book"></span><p>从左侧选择资料</p></div>
+<div class="bread" hidden><button class="btn" id="back" aria-label="返回" title="返回"><span data-i="back"></span><span>列表</span></button>
+<button id="crumb" title="查看目录和文件位置" aria-haspopup="dialog"><span id="headerLabel"></span></button>
+<div id="actions"></div>
+<button id="headerMore" hidden aria-controls="headerMenu" aria-haspopup="dialog" title="更多阅读操作">更多</button>
+<button id="compare" hidden aria-haspopup="dialog">对照</button><button id="marks" hidden aria-haspopup="dialog">标注</button><button id="outline" class="square" title="文章目录、关联资料和文件位置" aria-label="文章目录和关联资料" aria-haspopup="dialog"><span data-i="outline"></span></button>
+<button id="headerToggle" hidden aria-expanded="true" aria-controls="pageHead" title="收起阅读页头"><span data-i="down"></span><span>收起</span></button>
+</div>
+<div id="notice" class="warning" hidden></div>
+<div id="scrollPage" tabindex="0" hidden><article class="page"><div id="pageHead" class="pagehead"><h1 id="title"></h1><div id="meta"></div></div>
+<div id="body"></div>
+<div id="editor" hidden><textarea id="text" spellcheck="false" aria-label="编辑 Markdown 源文"></textarea><div id="draft" class="prose" hidden></div><p class="editfoot">⌘ S 手动保存 · 保存前在库外备份原文件</p></div>
+</article></div>
+</section>
+</main>
+<dialog id="categories" aria-label="按内容浏览"><div class="line"><h2>按内容浏览</h2><button id="reset" class="smalllink">全部重置</button><button class="square" data-close aria-label="关闭"><span data-i="close"></span></button></div><div id="zones"></div></dialog>
+<dialog id="preferences" aria-label="搜索与排序"><div class="line"><h2>搜索与排序</h2><button class="square" data-close aria-label="关闭"><span data-i="close"></span></button></div>
+<label>搜索范围<select id="scope"><option value="all">含正文</option><option value="names">仅名称和路径</option></select></label>
+<label>资料排序<select id="sort"><option value="time">默认排序</option><option value="old">最早修改</option><option value="name">标题排序</option></select></label>
+<button id="manageVisibility" aria-haspopup="dialog">管理平时不显示<span data-i="right"></span></button>
+<button class="btn primary" data-close>完成</button></dialog>
+<dialog id="visibility" aria-labelledby="vHeading">
+<div class="line"><h2 id="vHeading" tabindex="-1"></h2><button class="square" data-close aria-label="关闭"><span data-i="close"></span></button></div>
+<div id="vBody"></div><p id="vError" role="alert" hidden></p><div id="vFooter"></div>
+</dialog>
+<dialog id="settings" aria-label="本机索引与帮助"><div class="line"><h2>本机索引</h2><button class="square" data-close aria-label="关闭"><span data-i="close"></span></button></div>
+<div id="summary">等待连接</div><p id="residentInfo" class="note" hidden></p><div class="settingsFoot"><button id="help" class="btn">使用说明</button><button id="exit" class="btn">退出本地服务</button></div></dialog>
+<dialog id="annotations" aria-labelledby="markHeading"><div class="line"><h2 id="markHeading">阅读标注</h2><button id="markClose" class="square" aria-label="关闭"><span data-i="close"></span></button></div><div id="annotationList"></div></dialog>
+<dialog id="headerMenu" aria-label="更多阅读操作"></dialog>
+<dialog id="contents" aria-label="阅读导航"><div class="line"><h2>阅读导航</h2><button class="square" data-close aria-label="关闭"><span data-i="close"></span></button></div><div id="headerDetails"></div><aside id="side"></aside></dialog>
+<div id="toast" role="status" hidden></div>
+<dialog id="dialog"><div class="line"><h2 id="dTitle"></h2><button id="close" aria-label="关闭"><span data-i="close"></span></button></div><div id="detail"></div></dialog>
+<dialog id="parallel" aria-label="原译对照">
+<div class="pairBar"><button id="pairExit">← 退出对照</button><strong id="pairTitle"></strong><button id="pairSync"></button><button id="pairAlign">手动对齐</button></div>
+<div id="pairInfo" role="status"></div>
+<div id="pairGrid"></div>
+</dialog>
+</body></html>
