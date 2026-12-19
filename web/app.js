@@ -670,7 +670,6 @@ function renderPage(){
  else if(note.kind==='pdf')$('body').innerHTML='<iframe title="PDF 阅读" src="'+url+'#view=FitH&navpanes=0"></iframe>';
  else{
   $('body').innerHTML='<div class="canvas"><img id="picture" src="'+url+'" alt="'+esc(file(note.path))+'"></div>';
-  $('picture').onerror=()=>{$('body').innerHTML='<div class="empty">浏览器无法显示这张图片，文件可能尚未同步。</div>'}
  }
  markMatches();drawSide();toolbar();
  if(note.kind==='md')Quick.attach($('body'),note);
@@ -697,7 +696,12 @@ async function route(st){
  $('marks').hidden=true;$('compare').hidden=true;
  $('outline').disabled=true;
  try{
-  const doc=await api('read',{path:st.path});if(id!==readId)return;
+  const waiting=setTimeout(()=>{
+   if(id===readId)$('body').innerHTML='<div class="empty" role="status">正在读取文件，Google Drive 可能正在下载。请稍候，轻阅会自动重试。</div>';
+  },650);
+  const doc=await api('read',{path:st.path,album:!!st.album}).finally(()=>clearTimeout(waiting));
+  if(id!==readId)return;
+  $('body').replaceChildren();
   note=doc;doc.fromQuote=!!st.quote;doc.query=$('query').value;
   if(manual){prior=prior||snapshot();recent=[doc.path,...recent.filter(x=>x!==doc.path)].slice(0,80);writeLocal('recent',recent)}
   $('reader').classList.toggle('wide',doc.kind!=='md');
@@ -768,7 +772,13 @@ async function route(st){
    else scroller.scrollTop=st.scroll||0
   }})
  }catch(e){
-  if(id===readId){setPageTitle('资料不可用',st.path,st.path);$('body').innerHTML=errorFrame(e)}
+  if(id===readId){setPageTitle('资料不可用',st.path,st.path);$('body').innerHTML=errorFrame(e);
+   if(e.code===503){
+    const retry=document.createElement('button');
+    retry.textContent='重新打开';retry.onclick=()=>route(st);
+    $('body').firstChild.append(retry)
+   }
+  }
  }
 }
 let minutesDraft=null, minutesLoading=false;
@@ -1419,7 +1429,6 @@ function openAlbum(doc,pics,st){
   const match=pics.findIndex(x=>x.path===doc.path);
   grid.children[match]?.classList.add('picHit')
  }
- grid.addEventListener('error',e=>{if(e.target.tagName==='IMG')e.target.alt='图片暂不可用'},true);
  grid.onclick=e=>{const tile=e.target.closest('.tile');if(tile)show(+tile.dataset.pic)};
  gallery={index:-1,show,refresh(rows){
   const updated=rows.find(r=>r.album&&pictureTopic(r.path).key===key)?.album;
@@ -1464,7 +1473,35 @@ function openAlbum(doc,pics,st){
   canvas.innerHTML='<img draggable="false" id="picture" alt="'+esc(file(x.path))+'" src="'+esc(media(x.path))+'">';
   canvas.scrollTo(0,0);
   if(!layer.contains(document.activeElement)||document.activeElement.hidden)canvas.focus({preventScroll:true});
-  $('picture').onerror=()=>{$('picture').alt='图片暂不可用 · '+file(x.path)};
+
  }
  show(-1)
 }
+
+// A failed thumbnail can predate the file becoming local. Retry just that
+// image, leaving the current article, album order and scroll position alone.
+const imageRetries=new WeakMap();
+document.addEventListener('load',event=>{
+ const img=event.target;
+ if(imageRetries.delete(img)&&img.matches('.albumGrid .tile img'))img.alt='';
+},true);
+document.addEventListener('error',event=>{
+ const img=event.target;
+ if(!(img instanceof HTMLImageElement)||!img.isConnected||
+    !img.matches('#picture,#rows .row img,.albumGrid .tile img'))return;
+ const src=img.src,attempt=imageRetries.get(img)||0;
+ if(attempt<2){
+  imageRetries.set(img,attempt+1);
+  if(img.matches('.albumGrid .tile img'))img.alt='正在重新加载…';
+  setTimeout(()=>{
+   if(img.isConnected&&img.src===src&&!img.naturalWidth)img.src=src
+  },attempt===0?1500:5000);
+  return
+ }
+ if(img.id==='picture'){
+  const retry=document.createElement('button');
+  retry.textContent='图片暂不可用，点此重试';
+  retry.onclick=()=>{retry.remove();imageRetries.delete(img);img.hidden=false;img.src=src};
+  img.hidden=true;img.after(retry)
+ }else if(img.matches('.albumGrid .tile img'))img.alt='点此重新打开图片';
+},true);

@@ -1,4 +1,6 @@
 """Personal, loopback-only vault reader. No externally loaded code, no telemetry."""
+import errno
+from contextlib import contextmanager
 import sys, os, json, mimetypes, time, secrets, threading, re, posixpath, shutil, subprocess
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -39,6 +41,80 @@ def browser_secret(folder):
 
 def startup_store():
     return Storage(production(),STATE/'保存前备份')
+
+# macOS File Provider exposes filenames before the contents are local.
+_RETRY_DELAYS = (0.5, 1, 2, 3)
+_TRANSIENT = {errno.EAGAIN, errno.ETIMEDOUT, errno.EBUSY, errno.ENETDOWN,
+              errno.ENETUNREACH, errno.ENOTCONN, errno.EINTR, errno.ESTALE}
+
+@contextmanager
+def _allow_download():
+    # macOS <sys/resource.h>. Never change the process policy: the indexer
+    # must not download the entire vault when it scans for searchable text.
+    import ctypes
+    materialize, thread, on = 3, 1, 2
+    unavailable = 'macOS 未允许轻阅下载此文件。请在访达中将它设为离线可用后重试。'
+    try:
+        libc = ctypes.CDLL(None)
+        get_policy, set_policy = libc.getiopolicy_np, libc.setiopolicy_np
+    except (AttributeError, OSError):
+        raise StoreError(503, unavailable) from None
+    previous = get_policy(materialize, thread)
+    if previous < 0 or set_policy(materialize, thread, on) != 0:
+        raise StoreError(503, unavailable)
+    try:
+        yield
+    finally:
+        set_policy(materialize, thread, previous)
+
+def _read_cause(exc):
+    if isinstance(exc, StoreError):
+        return exc.__context__ if exc.status == 500 else None
+    return exc
+
+def cloud_read(store, path, operation):
+    # Only called with indexed paths. Keep the store's no-follow checks on every attempt.
+    try:
+        placeholder = bool((store.root / path).lstat().st_flags & 0x40000000)
+    except (AttributeError, OSError):
+        placeholder = False
+    try:
+        return _retry_read(operation, placeholder)
+    except (StoreError, OSError) as exc:
+        # read(2) and pread(2) report EDEADLK when a launchd service cannot
+        # materialize a File Provider placeholder. Sleeping won't change that.
+        if sys.platform != 'darwin' or getattr(_read_cause(exc), 'errno', None) != errno.EDEADLK:
+            raise
+    with _allow_download():
+        try:
+            return _retry_read(operation, placeholder)
+        except (StoreError, OSError) as exc:
+            if getattr(_read_cause(exc), 'errno', None) != errno.EDEADLK:
+                raise
+            raise StoreError(503, '系统暂时无法下载此文件，请检查同步状态后重试。') from None
+
+def _retry_read(operation, placeholder):
+    for delay in (*_RETRY_DELAYS, None):
+        try:
+            return operation()
+        except (StoreError, OSError) as exc:
+            cause = _read_cause(exc)
+            if not isinstance(cause, OSError) or not (cause.errno in _TRANSIENT or
+                    (cause.errno == errno.EIO and placeholder)):
+                raise
+            if delay is None:
+                raise StoreError(503, '多次重试后仍无法读取。请检查 Google Drive 和网络，或在访达中将文件设为离线可用后重试。') from None
+        time.sleep(delay)
+
+def ready_asset(store, path):
+    stream, mime = store.open_asset(path)
+    try:
+        # Trigger hydration before sending HTTP headers, without changing the range offset.
+        os.pread(stream.fileno(), 1, 0)
+        return stream, mime
+    except BaseException:
+        stream.close()
+        raise
 
 class Local(ThreadingHTTPServer):
     request_queue_size=32
@@ -177,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.result(result)
         if action=='/annotation-text':
             if idx.data[0].get(p,{}).get('kind')!='html':raise StoreError(404,'网页不可用。')
-            raw=s.store.asset(p)[0]
+            raw=cloud_read(s.store,p,lambda: s.store.asset(p))[0]
             return self.result(dict(text=htmlpreview.plain_text(raw),rev=hashlib.sha256(raw).hexdigest()))
         if action in ('/capture-context','/capture-save','/capture-undo'):
             import capture
@@ -191,7 +267,17 @@ class Handler(BaseHTTPRequestHandler):
         if action in ('/minutes-open','/minutes-save'):
             import minutes
             with s.gate:return self.result(minutes.handle(idx,a,action=='/minutes-save'))
-        if action=='/read':return self.result(idx.detail(p))
+        if action=='/read':
+            if p not in idx.data[0]:
+                raise StoreError(404,'这份资料暂时不可用，请刷新或确认同步状态。')
+            def detail():
+                doc=idx.detail(p)
+                # A gallery only needs metadata. Fetch each tile independently
+                # via /media, even if the cover is not available.
+                if doc['kind']=='pdf' or (doc['kind']=='image' and a.get('album') is not True):
+                    ready_asset(s.store,p)[0].close()
+                return doc
+            return self.result(cloud_read(s.store,p,detail))
         if action=='/resolve':return self.result({'items':idx.resolve(p,a.get('target',''))})
         if action=='/save':
             if p not in idx.data[0]:raise StoreError(409,'原文件已不在索引中。请保留草稿，确认文件是否已移动。')
@@ -215,7 +301,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(candidates)!=1 or docs.get(candidates[0],{}).get('kind')!='image':return ''
                 return '/media?'+urlencode(dict(path=candidates[0],key=s.media))
             with s.gate:
-                raw=s.store.asset(p)[0]
+                raw=cloud_read(s.store,p,lambda: s.store.asset(p))[0]
                 if args.get('rev') and hashlib.sha256(raw).hexdigest()!=args['rev']:
                     raise StoreError(409,'网页已更新，请重新打开。')
                 html=htmlpreview.preview(raw,url_for,text_only=args.get('text')=='1',hit=args.get('hit',''))
@@ -223,7 +309,7 @@ class Handler(BaseHTTPRequestHandler):
             # Only static, revision-bound previews expose text to the parent reader.
             if args.get('rev') and args.get('select')=='1':csp+=' allow-same-origin'
             return self.send(html,'text/html; charset=utf-8',csp=csp)
-        stream,mime=s.store.open_asset(p)
+        stream,mime=cloud_read(s.store,p,lambda: ready_asset(s.store,p))
         with stream:
             if mime in ('image/heic','image/heif','image/tiff'):
                 import tempfile
