@@ -1,0 +1,63 @@
+<section id="computerStars" aria-labelledby="computerTitle">
+  <div class="line">
+    <h2 id="computerTitle">电脑星标</h2>
+    <button class="primary right" id="computerOpen">连接电脑</button>
+  </div>
+  <p id="computerSummary" class="muted"></p>
+  <div id="computerRequest" class="line" hidden>
+    <span id="requestName"></span>
+    <button class="primary right" id="quickAllow">允许连接</button>
+  </div>
+  <div id="computerActions" class="line" hidden>
+    <button id="manageComputers">连接电脑</button>
+    <button class="right revoke" id="endStars">撤回全部星标</button>
+  </div>
+</section>
+<dialog id="computerDialog" aria-labelledby="computerHeading">
+  <header class="line">
+    <h2 id="computerHeading">连接电脑</h2>
+    <button class="right" id="computerClose" aria-label="关闭电脑星标">×</button>
+  </header>
+  <section id="computerSetup" hidden>
+    <p id="setupIntro">请选择使用同一个 Obsidian 笔记库的 Mac。确认后，两台电脑会在私网内直接核对笔记库。</p>
+    <label for="computerVault">Mac mini 的笔记库</label>
+    <div class="line">
+      <select id="computerVault"></select>
+      <button id="pickComputerVault">从访达选择</button>
+    </div>
+    <label for="computerPeer">允许同步星标的电脑</label>
+    <div class="line">
+      <select id="computerPeer"></select>
+      <button id="findComputer">重新查找</button>
+    </div>
+    <small id="deviceAdvice"></small>
+    <p class="scopeNote">新点的星标自动加入手机，同篇优先显示中文稿。旧星标由你选择导入，已有目录继续保留。</p>
+    <div class="line">
+      <button id="enableHere">先启用星标</button>
+      <button class="primary right" id="allowComputer">允许连接</button>
+    </div>
+  </section>
+  <section id="computerWaiting" hidden>
+    <p id="computerDestination" class="scopeNote" role="status"></p>
+    <p id="computerWaitingHelp">在另一台 Mac 的轻阅里点「我的星标 → 连接移动书架」。已申请的电脑会自动连接。</p>
+    <small>本次允许在 30 分钟内有效，关闭窗口不影响连接。完成后只需点星。</small>
+    <div class="line">
+      <button id="cancelComputer">取消本次允许</button>
+      <button id="renewComputer" class="primary right" hidden>允许新请求</button>
+      <button class="primary right" id="computerWaitDone">知道了</button>
+    </div>
+  </section>
+  <section id="computerConnected" hidden>
+    <p>另一台 Mac 已连接。两边新增和取消的星标都会同步，手机沿用原书签。</p>
+    <div class="line"><button id="unpairComputer" class="revoke">移除连接</button><button id="relinkComputer">重新允许</button><button class="primary right" id="computerDone">完成</button></div>
+  </section>
+  <section id="computerFiles" hidden>
+    <div class="line">
+      <input id="starSearch" type="search" autocomplete="off" spellcheck="false" placeholder="搜索文件名或路径" aria-label="搜索文件名或路径">
+      <button id="browseFiles">从笔记库点星</button>
+    </div>
+    <small id="starStats"></small>
+    <div id="computerList" tabindex="0"></div>
+  </section>
+  <p id="computerError" role="alert"></p>
+</dialog>

@@ -1,0 +1,201 @@
+"""Turn authorized source bytes into text and inert, local image references."""
+import html
+from html.parser import HTMLParser
+from pathlib import PurePosixPath
+import re
+from urllib.parse import unquote
+
+from vault_source import SourceIssue, TYPES, parts
+
+OMIT = {'script','style','head','svg','math','form','iframe','template','noscript','object',
+        'canvas','audio','video','textarea','select','button','dialog','title','preload'}
+VOID = {'area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'}
+PARA = {'h1','h2','h3','h4','h5','h6','p','section','article','header','footer','li','tr',
+        'div','br','hr','pre','blockquote','main','figure','figcaption','dl','dt','dd'}
+URL = re.compile(r'(?i)\b(?:[a-z][a-z0-9+.-]{1,18}://|mailto:|obsidian:|data:[\w.+-]+/)[^\s<>\]），。]+'
+                 r'|(?:/Users/|/private/|~/|[A-Za-z]:\\)[^\s<>\]），。]*')
+PRIVATE = re.compile(r"(?im)^\s*(?:private|sensitive|draft|私密|草稿)\s*:\s*[\"']?(?:true|yes|on|1|是)\b"
+                     r"|^\s*(?:mobile|publish|share|公开|移动阅读)\s*:\s*[\"']?(?:false|no|off|0|否)\b")
+SECRETS = re.compile(r'(?i)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|'
+                     r'\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}|tskey-\S{12,}|sk-[\w-]{24,})'
+                     r'|(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|密码)\s*[:=]\s*\S{6,}')
+WIKI = re.compile(r'(!?)\[\[([^\[\]\n]{1,1024})\]\]')
+LINK = re.compile(r'(!?)\[([^\[\]\n]{0,1024})\]\(\s*(<[^>\n]+>|(?:[^()\n]|\([^()\n]*\)){1,3500})\s*\)')
+HIDDEN = re.compile(r'(?:display:none|visibility:hidden|opacity:0(?:;|$))', re.I)
+
+
+def clean(value):
+    text = URL.sub('', html.unescape(value))
+    return ' '.join(text.replace('\u200b','').split()).strip()
+
+
+def reference(path, value):
+    # Never access the file system. Resolve only literal relative image names
+    # within the approved set later, never via basename or external resources.
+    ref = unquote(value.split('|',1)[0].strip().strip('<>'))
+    if ref.startswith('./'):
+        ref = ref[2:]
+    try:
+        parts(ref)
+    except SourceIssue:
+        return ''
+    if TYPES.get(PurePosixPath(ref).suffix.lower()) != 'gallery':
+        return ''
+    return str(PurePosixPath(path).parent/ref)
+
+
+class Plain(HTMLParser):
+    def __init__(self,path):
+        super().__init__(convert_charrefs=True)
+        self.path = path
+        self.blocks, self.images, self.fragment, self.muted = [], [], [], []
+        self.heading = False
+        self.title = ''
+        self.code_depth = 0
+
+    def flush(self):
+        text = clean(''.join(self.fragment))
+        self.fragment = []
+        if text:
+            if self.heading and not self.title:
+                self.title = text[:180]
+            self.blocks.append(dict(type='h2' if self.heading else 'p',text=text))
+        self.heading = False
+
+    def picture(self, name):
+        ref = reference(self.path,name)
+        if ref and len(self.images)<128:
+            self.images.append((ref,len(self.blocks)))
+
+    def handle_starttag(self, tag, attrs):
+        attr = dict(attrs)
+        style = ''.join((attr.get('style') or '').split())
+        if self.muted:
+            if tag == self.muted[-1]:
+                self.muted.append(tag)
+            return
+        if (tag in OMIT or 'hidden' in attr or (attr.get('aria-hidden') or '').lower()=='true'
+                or HIDDEN.search(style)):
+            if tag not in VOID:
+                self.muted.append(tag)
+            return
+        if tag in PARA:
+            self.flush()
+            self.heading = tag in {'h1','h2','h3','h4','h5','h6'}
+        if tag in ('td','th'):
+            self.fragment.append('  ')
+        if tag in ('pre','code'):
+            self.code_depth+=1
+        if tag=='img' and not self.code_depth:
+            self.picture(attr.get('src') or '')
+
+    def handle_endtag(self, tag):
+        if self.muted:
+            if tag == self.muted[-1]:
+                self.muted.pop()
+        else:
+            if tag in ('pre','code'):
+                self.code_depth=max(0,self.code_depth-1)
+            if tag in PARA:
+                self.flush()
+
+    def handle_data(self, text):
+        if not self.muted:
+            self.fragment.append(text)
+
+
+def markdown_body(text):
+    if text.lstrip().startswith('---'):
+        lines = text.lstrip().split('\n')
+        if lines[0].strip() == '---':
+            end = next((i for i,line in enumerate(lines[1:],1) if line.strip() in ('---','...')),None)
+            if end is None or PRIVATE.search('\n'.join(lines[1:end])):
+                raise SourceIssue('private')
+            text = '\n'.join(lines[end+1:])
+    return text
+
+
+def markdown(reader,text):
+    text=markdown_body(text)
+    text = re.sub(r'(?s)%%.*?(?:%%|\Z)','',text)
+    # Only the inert parser may authorize an image. Converting visible embeds
+    # to tokens first lets it reject those inside muted HTML on the same line.
+    def image(value):
+        return '<img src="'+html.escape(value,quote=True)+'">'
+    def embed(m):
+        return image(m[2]) if m[1] else ''
+    def link(m):
+        if m[1]:
+            return image(m[3])
+        return m[2]
+    fence = ''
+    for line in text.splitlines():
+        # A code sample containing image markup is not a grant to read a file.
+        marker=re.match(r'^\s*(`{3,}|~{3,})',line)
+        if marker:
+            if not fence:
+                fence=marker[1]
+            elif marker[1].startswith(fence):
+                fence=''
+            continue
+        if fence or re.match(r'^(?:    |\t)',line):
+            reader.flush()
+            if not reader.muted and clean(line):
+                reader.blocks.append(dict(type='p',text=clean(line)))
+            continue
+        if reader.muted or reader.rawdata:
+            reader.feed(line+'\n')
+            reader.flush()
+            continue
+        if re.match(r'^\s*(?:\[[^\]]+\]:|`{3,}|~~~)', line):
+            continue
+        heading = re.match(r'^#{1,6}\s+',line)
+        if heading:
+            reader.heading = True
+            line = line[heading.end():]
+        # Keep inline code, escaped text and HTML comments inert. Leave HTML
+        # comments to the HTML parser even when they span several lines.
+        def prose(m):
+            chunk=m[0]
+            if chunk.startswith('<!--'):
+                return chunk
+            if chunk.startswith(('`','\\')):
+                return html.escape(chunk)
+            return LINK.sub(link,WIKI.sub(embed,chunk))
+        line=re.sub(r'<!--.*?(?:-->|$)|`[^`]*`|\\!|(?:(?!<!--)[^`\\])+|.',prose,line)
+        line = re.sub(r'!?\[[^\[\]\n]{0,512}\]\[[^\[\]\n]{0,512}\]','',line)
+        line = re.sub(r'^(?:[-*+] )','• ',line)
+        reader.feed(line.replace('**','').replace('==','')+'\n')
+        reader.flush()
+
+
+def extract(path, kind, raw):
+    try:
+        text=raw.decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
+    except UnicodeError:
+        raise SourceIssue('format') from None
+    if '\0' in text:
+        raise SourceIssue('format')
+    if SECRETS.search(text):
+        raise SourceIssue('private')
+    reader=Plain(path)
+    try:
+        if kind=='html':
+            reader.feed(text)
+        else:
+            markdown(reader,text)
+        reader.close()
+        reader.flush()
+    except (AssertionError, RecursionError, OverflowError):
+        raise SourceIssue('format') from None
+    if len(reader.blocks)>20000 or sum(len(b["text"]) for b in reader.blocks)>1_500_000:
+        raise SourceIssue('large')
+    if not reader.blocks and not reader.images:
+        raise SourceIssue('empty')
+    title=reader.title or clean(PurePosixPath(path).stem)[:180]
+    if not title:
+        raise SourceIssue('empty')
+    if len(reader.blocks)>1 and reader.blocks[0]['text']==title:
+        reader.blocks.pop(0)
+        reader.images=[(ref,max(0,index-1)) for ref,index in reader.images]
+    return title, dict(blocks=reader.blocks or [dict(type='p',text=title)], images=reader.images)

@@ -1,0 +1,28 @@
+#computerStars { background:white; border:1px solid var(--line); border-radius:14px; padding:24px; margin-bottom:18px }
+#computerSummary { margin-top:6px; overflow-wrap:anywhere }
+#computerActions { margin:12px 0 -8px; padding-top:8px; border-top:1px solid var(--line) }
+#computerActions button:first-child { margin-left:-10px }
+#computerDialog[open] { width:min(570px,94vw); max-height:90dvh; overflow:auto; padding:22px 24px }
+#computerDialog header { margin-bottom:12px }
+#computerClose { font-size:22px; line-height:1.1 }
+#computerDialog select,#computerDialog input { font:inherit; padding:8px 10px; border:1px solid #bbcac2; border-radius:8px; min-width:0; flex:1; background:white; color:inherit; text-overflow:ellipsis; max-width:none }
+#computerDialog label { display:block; margin:20px 0 6px; font-weight:550 }
+#computerDialog small { display:block; margin-top:8px }
+#computerDialog .scopeNote { color:var(--green); background:var(--tint); border-radius:9px; padding:12px 14px; margin:18px 0 }
+#computerConnected .line { margin-top:20px }
+#computerDialog #computerError:empty { margin:0 }
+#computerList { overflow:auto; height:min(52dvh,410px); margin-top:10px; overscroll-behavior:contain }
+#computerList .line { padding:10px 0; border-top:1px solid var(--line) }
+#computerList .entryInfo small { margin-top:0 }
+#computerList [aria-pressed] { font-size:22px; line-height:1.2; min-width:42px }
+#computerList [aria-pressed=true] { color:var(--green) }
+#computerWaiting .line {margin-top:18px}
+#computerRequest {margin-top:10px;background:var(--tint);padding:10px 14px;border-radius:10px;gap:10px;flex-wrap:wrap}
+#requestName {flex:1;min-width:130px;overflow-wrap:anywhere;color:var(--green)}
+#computerDestination {overflow-wrap:anywhere}
+@media(max-width:540px){
+ #computerStars,#computerDialog[open] {padding:16px}
+ #computerFiles>.line {flex-wrap:wrap}
+ #computerDialog #starSearch {min-width:140px}
+ #computerActions button {font-size:13px}
+}

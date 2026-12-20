@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>轻阅 · 电脑星标</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/desk.css">
+  <script defer src="/desk.js"></script>
+</head>
+<body>
+  <header>
+    <h1><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#155e4b"/><path fill="#fffbe7" d="m5 12 9.5 3v11L5 22zm22 0-9.5 3v11L27 22z"/><path stroke="#e6af58" stroke-width="1.8" fill="none" d="m10 9 6 2 6-6"/><circle fill="#e6af58" cx="11" cy="6" r="2"/></svg>轻阅</h1>
+    <nav><button id="library" aria-pressed="true">笔记库</button><button id="favorites" aria-pressed="false">我的星标</button></nav>
+    <input id="search" type="search" placeholder="搜索文件名或目录" aria-label="搜索文件名或目录" autocomplete="off" spellcheck="false">
+    <button id="refresh">刷新</button>
+    <button id="exit">退出</button>
+  </header>
+  <main>
+    <aside>
+      <h2><span id="heading">最近更新</span><small id="total"></small></h2>
+      <div id="files" tabindex="0"></div>
+    </aside>
+    <section>
+      <div id="empty"><img src="/lake.svg" alt=""><h2>点一颗星，带到手机上读</h2><p>选一份资料查看，点星后自动加入移动书架。<br>同篇有中译稿时，手机优先显示中文版。</p></div>
+      <article hidden>
+        <div id="tools"><button id="back">← 返回</button><span id="kind"></span><span id="state"></span><button id="star"></button></div>
+        <div id="body" tabindex="0"></div>
+      </article>
+    </section>
+  </main>
+  <div id="notice" hidden role="status"></div>
+</body>
+</html>

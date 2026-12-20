@@ -233,8 +233,10 @@ function align(c){
 }
 function syncResumeButton(){
  const saved=readLocal('continue'),button=$('continue');
- button.hidden=!saved?.path;
- button.title=button.hidden?'':'返回手动记下的阅读位置 · '+saved.path
+ const phone=window.StarDesk?.phone();
+ button.hidden=!saved?.path&&!phone;
+ button.title=phone?'接着手机读或回到本机位置':button.hidden?'':'返回手动记下的阅读位置 · '+saved.path;
+ if(phone)button.setAttribute('aria-haspopup','dialog');else button.removeAttribute('aria-haspopup')
 }
 syncResumeButton();
 window.addEventListener('storage',e=>{
@@ -341,6 +343,7 @@ function updateStatus(state){
  $('zones').innerHTML=Object.entries(zones).map(([n,icon])=>'<button class="zone '+(area===n?'on':'')+'" data-area="'+n+'">'+ico(icon)+n+'<small>'+fmt(zoneCounts[n]||0)+'</small></button>').join('');
 }
 function listUI(){
+ if($('starBar'))$('starBar').hidden=tab!=='star';
  $all('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
  $('listName').textContent=$('query').value.trim()?'搜索结果':({home:'最近更新',recent:'最近打开',star:'我的星标'}[tab]);
  $('categoryLabel').textContent=area||'分类';
@@ -653,7 +656,7 @@ function toolbar(){
  $('actions').innerHTML=t;if(!editing)jumpHit(0,false);
  if(saving||minutesLoading)$all('#actions button').forEach(b=>b.disabled=true)
 }
-function renderPage(){
+function renderPage(phone=null){
  let frameReady;
  Quick.detachMain();
  $('body').className=note.kind==='md'?'prose':'';
@@ -667,7 +670,7 @@ function renderPage(){
   }
  }
  else if(note.kind==='html')frameReady=Quick.frame($('body'),note,htmlText,word);
- else if(note.kind==='pdf')$('body').innerHTML='<iframe title="PDF 阅读" src="'+url+'#view=FitH&navpanes=0"></iframe>';
+ else if(note.kind==='pdf')$('body').innerHTML='<iframe title="PDF 阅读" src="'+url+'#'+(phone?'page='+(phone.position+1)+'&':'')+'view=FitH&navpanes=0"></iframe>';
  else{
   $('body').innerHTML='<div class="canvas"><img id="picture" src="'+url+'" alt="'+esc(file(note.path))+'"></div>';
  }
@@ -718,7 +721,7 @@ async function route(st){
    if(album.length>1){openAlbum(doc,album,st);return}
   }
   if(st.restore&&doc.kind==='html')htmlText=!!st.htmlText;
-  const initialMarks=renderPage();
+  const initialMarks=renderPage(st.phone);
   if(doc.kind==='md'){
    const savePos=document.createElement('button');savePos.className='sourceLink';savePos.textContent='从这里续读';
    savePos.onclick=()=>{closePanels();bookmark()};$('side').prepend(savePos)
@@ -732,6 +735,18 @@ async function route(st){
    else $('meta').firstChild.append(btn)
   }
   requestAnimationFrame(async()=>{if(note===doc){
+   if(st.phone){
+    await initialMarks;
+    if(note!==doc||editing||!st.phone.quote)return;
+    if(doc.rev!==st.phone.digest){toast('版本已变化，已保留手机位置');return}
+    const root=doc.kind==='html'?$('body').querySelector('iframe')?.contentDocument?.body:$('body');
+    const range=root&&SelectionMap.locate(root,{quote:st.phone.quote,anchor:{kind:'text',
+      exact:st.phone.quote,prefix:st.phone.before,suffix:st.phone.after}});
+    const start=range?.startContainer;
+    if(start)(start.nodeType===1?start:start.parentElement).scrollIntoView({block:'center'});
+    else toast('无法确定手机段落，已从开头打开');
+    return
+   }
    if(st.restore){
     await initialMarks;
     if(note!==doc||editing)return;
@@ -931,6 +946,7 @@ async function check(refresh=false){
   }
   if(stopped)return;
   updateStatus(st);
+  if(st.stars)window.StarDesk?.receive(st.stars);
   if(!queryComposing&&(reconnected||st.gen!==before||st.visibilityRevision!==visibilityRevision||refresh||pendingInitial)){
    // A new record can push a visible article onto the next page in file view.
    const row=$('rows').querySelector('.row.selected')?.getBoundingClientRect(),box=$('rows').getBoundingClientRect();
@@ -975,6 +991,7 @@ document.addEventListener('click',e=>{
  const d=el.dataset;
  if('close' in d){closePanels();return}
  if(d.star){
+  if(window.StarDesk)return StarDesk.toggle(d.star);
   const p=d.star;stars.has(p)?stars.delete(p):stars.add(p);writeLocal('stars',[...stars]);
   $all('[data-star]').filter(b=>b.dataset.star===p).forEach(b=>b.outerHTML=starBtn(p));
   if(tab==='star')loadList(!editing&&active===p);
@@ -1024,12 +1041,45 @@ $('query').onkeydown=e=>{
 };
 $('scope').onchange=$('sort').onchange=()=>{limit=30;loadList(true)};
 $('brand').onclick=$('reset').onclick=()=>resetHome();
-$('continue').onclick=()=>{
+function resumeLocal(){
  const st=readLocal('continue');
  if(!st?.path){syncResumeButton();return}
  if(!canLeave())return;
+ closePanels();
  if(active)history.replaceState({...history.state,...loc(),restore:true,ctx:prior||snapshot()},'','/');
  const next={...st,restore:true,back:true};history.pushState(next,'','/');route(next)
+}
+$('continue').onclick=()=>{
+ const phone=window.StarDesk?.phone();
+ if(!phone)return resumeLocal();
+ const local=readLocal('continue'),button=$('resumePhone'),message=$('resumeNotice');
+ const unit=phone.kind==='pdf'?'页':phone.kind==='gallery'?'张':'段';
+ button.querySelector('span').textContent=phone.title+' · 第 '+(phone.position+1)+' '+unit;
+ $('resumeLocal').hidden=!local?.path;
+ $('resumeLocal').querySelector('span').textContent=local?.path||'';
+ $('resumeLocal').onclick=resumeLocal;
+ button.disabled=false;message.textContent='';
+ button.onclick=async()=>{
+  if(!canLeave())return;
+  const current=readId;
+  button.disabled=true;message.textContent='正在核对手机位置与本机版本…';
+  try{
+   const point=await StarDesk.resume(phone.rev);
+   if(!$('resumeOptions').open||current!==readId)return;
+   closePanels();
+   if(active)history.replaceState({...history.state,...loc(),restore:true,ctx:prior||snapshot()},'','/');
+   const next={path:point.path,back:true,ctx:snapshot()};
+   // Keep the local bookmark intact. No quotation or mobile marker in browser history.
+   history.pushState(next,'','/');route({...next,phone:point})
+  }catch(e){message.textContent=e.message}
+  finally{button.disabled=false}
+ };
+ openPanel('resumeOptions')
+};
+$('resumeOptions').onclose=()=>{
+ $('resumePhone').onclick=null;
+ for(const b of ['resumePhone','resumeLocal'])$(b).querySelector('span').textContent='';
+ $('resumeNotice').textContent=''
 };
 $('refresh').onclick=()=>check(true);
 $('back').onclick=backToList;
@@ -1055,7 +1105,7 @@ $all('dialog').forEach(d=>d.addEventListener('click',e=>{
 }));
 $('text').oninput=()=>{dirty=$('text').value!==note.text.replace(/\r\n?/g,'\n')};
 $('close').onclick=()=>$('dialog').close();
-$('help').onclick=()=>{closePanels();modal('使用轻阅','<p>点阅读区「标注」查看当前版本的记录，选中正文后点「划线」直接保存，或点「写想法」添加备注。原译对照两侧按各自版本保存。补充想法要先预览、再确认保存。左栏可选按文章或按文件，检索正文、标注或我的想法。双引号匹配短语。上下键选结果，回车打开。阅读时搜索不会换文，Esc 恢复查找前的列表。在 Markdown 目录点「从这里续读」，顶栏就会显示「续读」，点击可返回记下的位置。拖动中间的竖线调整两栏宽度，浏览器会记住设置。双击竖线恢复默认。点右上角目录图标查看文中标题、同目录文件和完整路径。专注阅读会收起列表，按 Esc 返回分栏。</p><p>在左栏点条目右侧的「…」，可单独收起文件，或点「平时不显示此目录…」先预览范围。默认包含子目录，取消勾选就只收起本层。要同时选择多个目录，点「分类」旁的筛选按钮，进入「管理平时不显示」→「添加目录」。输入关键词仍能搜到收起的资料，点「平时不显示」可只看这些命中。</p><p>按 ⌘ K 搜索。支持多个关键词，以空格分开。Markdown 和 HTML 支持正文搜索，图片和 PDF 支持文件名与路径。未筛选时，网页目录中的同文版本归到一行。</p><p>点击资料直接阅读。笔记双链和本地附件留在轻阅，外部网站在新标签打开。HTML 默认静态阅读，可切换纯文字。已配置双文件编辑时，打开配套纪要 HTML，点「编辑」修改人员、待办和正文。点「保存」或按 ⌘ S 同步更新原 HTML 和同名 Markdown。PDF 使用浏览器内置阅读器。</p><p>编辑 Markdown 后点击保存或按 ⌘ S。写入前会校验原文版本，在本机「资源库 / Application Support / 轻阅 / 保存前备份」保留原件。未保存的草稿仅在当前页面。</p><p>打开期间约每 20 秒检查目录变化，页面上方可手动刷新。星标和最近打开的路径存于此浏览器，索引只在本机内存。退出服务后双击「打开轻阅」重新启动。</p>')};
+$('help').onclick=()=>{closePanels();modal('使用轻阅','<p>点阅读区「标注」查看当前版本的记录，选中正文后点「划线」直接保存，或点「写想法」添加备注。原译对照两侧按各自版本保存。补充想法要先预览、再确认保存。左栏可选按文章或按文件，检索正文、标注或我的想法。双引号匹配短语。上下键选结果，回车打开。阅读时搜索不会换文，Esc 恢复查找前的列表。在 Markdown 目录点「从这里续读」，顶栏就会显示「续读」，点击可返回记下的位置。拖动中间的竖线调整两栏宽度，浏览器会记住设置。双击竖线恢复默认。点右上角目录图标查看文中标题、同目录文件和完整路径。专注阅读会收起列表，按 Esc 返回分栏。</p><p>在左栏点条目右侧的「…」，可单独收起文件，或点「平时不显示此目录…」先预览范围。默认包含子目录，取消勾选就只收起本层。要同时选择多个目录，点「分类」旁的筛选按钮，进入「管理平时不显示」→「添加目录」。输入关键词仍能搜到收起的资料，点「平时不显示」可只看这些命中。</p><p>按 ⌘ K 搜索。支持多个关键词，以空格分开。Markdown 和 HTML 支持正文搜索，图片和 PDF 支持文件名与路径。未筛选时，网页目录中的同文版本归到一行。</p><p>点击资料直接阅读。笔记双链和本地附件留在轻阅，外部网站在新标签打开。HTML 默认静态阅读，可切换纯文字。已配置双文件编辑时，打开配套纪要 HTML，点「编辑」修改人员、待办和正文。点「保存」或按 ⌘ S 同步更新原 HTML 和同名 Markdown。PDF 使用浏览器内置阅读器。</p><p>编辑 Markdown 后点击保存或按 ⌘ S。写入前会校验原文版本，在本机「资源库 / Application Support / 轻阅 / 保存前备份」保留原件。未保存的草稿仅在当前页面。</p><p>打开期间约每 20 秒检查目录变化，页面上方可手动刷新。最近打开的路径和旧星标只保留在此浏览器。要在手机阅读，请在「我的星标」连接移动书架。此后在任一台已连接电脑点星，同篇会优先上架中译稿。取消最后一颗星会撤回星标授权，单独开放的目录不受影响。退出服务后双击「打开轻阅」重新启动。</p>')};
 $('exit').onclick=async()=>{
  if(saving||unsent()||Quick.pending()){toast('请先处理未保存的内容。');return}
  const prompt=resident?'暂时停止轻阅？其他页面也会断开。下次登录 Mac 或双击「打开轻阅」会重新启动。':'退出轻阅本地服务？其他轻阅页面也会断开。';
@@ -1098,6 +1148,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
  try{
   await connectReader();
   if(stopped)return;
+  if(window.StarDesk)await StarDesk.init();
   const first=history.state;
   if(first.path){
    if(first.ctx)await restoreList(first.ctx,first.path);

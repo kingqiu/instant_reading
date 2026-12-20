@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>轻阅 · 移动书架</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/reader.css">
+  <script defer src="/reader.js"></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="brand">
+      <svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><rect width="36" height="36" fill="#195c4c" rx="11"/><path d="M6 13l10 4v11L6 24zm24 0l-10 4v11l10-4z" fill="#fffbe7"/><path d="M8 11l9 3 8-8-7 5z" fill="#efc27c"/><circle cx="12" cy="8" r="2.4" fill="#efc27c"/></svg>
+      轻阅
+    </div>
+    <span class="edition">移动书架</span>
+    <span id="device"></span>
+    <button id="pairOptions" hidden>已配对</button>
+    <button id="logout" hidden>退出配对</button>
+  </header>
+
+  <main id="gate">
+    <section class="sheet">
+      <div class="lake"></div>
+      <div class="pad">
+        <span class="eyebrow">仅供本机试读 · 虚拟资料</span>
+        <h1 id="gateTitle" aria-live="polite">正在核验访问权限</h1>
+        <p id="hint"></p>
+        <button id="unlockKey" class="primary" hidden>用通行密钥打开</button>
+        <form id="request" hidden autocomplete="off">
+          <label for="deviceName">浏览器备注</label>
+          <input id="deviceName" required maxlength="32" placeholder="例如，Mac 浏览器" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off">
+          <button id="pair" class="primary">申请配对</button>
+        </form>
+        <div id="pending" hidden>
+          <output id="pairCode" aria-label="配对核对码"></output>
+          <span id="expires"></span>
+          <button id="cancel">取消申请</button>
+        </div>
+        <button id="retry" class="primary" hidden>重新连接</button>
+      </div>
+    </section>
+  </main>
+
+  <main id="library" hidden>
+    <aside aria-label="移动书架">
+      <div id="pairedTip" hidden>
+        <strong>已记住这台手机</strong>
+        <button id="dismissTip" aria-label="关闭提示">×</button>
+        <p>把此页加入 Safari 书签或主屏幕，下次直接打开。</p>
+        <button id="addKey" hidden>设置通行密钥</button>
+      </div>
+      <div class="filters">
+        <div id="bookTabs" role="group" aria-label="阅读来源" hidden>
+          <button id="favorites" aria-pressed="true">我的星标</button>
+          <button id="directories" aria-pressed="false">目录</button>
+        </div>
+        <label class="query">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input id="search" type="search" maxlength="100" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-label="搜索书架" placeholder="搜索标题和正文">
+        </label>
+        <select id="sectionFilter" aria-label="按发布目录筛选" hidden></select>
+        <button id="resume" hidden>
+          <span class="resume-head">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18l-7-5-7 5Z"/></svg>
+            继续阅读
+            <span id="savedAt"></span>
+          </span>
+          <strong id="resumeTitle"></strong>
+        </button>
+        <div class="shelf-heading">
+          <h1 id="shelfTitle">我的书架</h1>
+          <span id="total" aria-live="polite"></span>
+          <button id="refresh" aria-label="刷新书架" title="刷新书架">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 10a9 9 0 1 0-2 8M21 4v6h-6"/></svg>
+          </button>
+        </div>
+      </div>
+      <nav id="books" aria-label="书架内容"></nav>
+    </aside>
+    <section id="welcome">
+      <div>
+        <div class="lake"></div>
+        <h2 id="invitation"></h2>
+        <p id="intro"></p>
+        <button id="begin" class="primary" hidden>开始阅读</button>
+      </div>
+    </section>
+    <section id="reader" aria-label="阅读区" hidden>
+      <header class="tools">
+        <button id="back">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg>
+          书架
+        </button>
+        <strong id="shortTitle"></strong>
+        <button id="otherEdition" hidden></button>
+        <span id="format"></span>
+      </header>
+      <div id="content" tabindex="0"></div>
+      <div id="conflict" role="alert" hidden>
+        <strong>另一台设备更新了续读位置</strong>
+        <p id="comparison"></p>
+        <button id="keep">保留对方的位置</button>
+        <button id="replace">改用这里的位置</button>
+      </div>
+      <footer>
+        <select id="chapter" aria-label="跳转段落" hidden></select>
+        <div id="pager" hidden>
+          <button id="prev" aria-label="上一张">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>
+          </button>
+          <span id="counter"></span>
+          <button id="next" aria-label="下一张">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+        </div>
+        <label id="pdfPage" hidden>手记页码 <input id="page" type="number" inputmode="numeric" min="1" required><span id="pageCount"></span></label>
+        <button id="save">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18l-7-5-7 5Z"/></svg>
+          从这里续读
+        </button>
+      </footer>
+    </section>
+    <div id="toast" role="status" hidden></div>
+  </main>
+  <dialog id="trustSheet" aria-labelledby="trustTitle">
+    <h2 id="trustTitle">这台设备已配对</h2>
+    <p>请保持 Tailscale 连接。将此页加入书签，或用 Safari 的「分享」添加到主屏幕。</p>
+    <p id="keyNote"></p>
+    <button id="registerKey" class="primary" hidden>设置通行密钥</button>
+    <button id="lockNow" class="primary" hidden>锁定书架</button>
+    <p id="forgetNote">退出配对后，需在 Mac 上重新批准。</p>
+    <div class="dialogActions">
+      <button id="forget">退出配对</button>
+      <button id="done" autofocus>完成</button>
+    </div>
+  </dialog>
+</body>
+</html>

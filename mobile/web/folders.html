@@ -1,0 +1,78 @@
+<section id="directoryPane" aria-labelledby="dirTitle">
+  <div class="line">
+    <h2 id="dirTitle">Obsidian 目录</h2>
+    <button id="chooseFolders" class="right primary">选择目录</button>
+  </div>
+  <p class="muted" id="dirSummary"></p>
+  <div id="liveFolders"></div>
+  <p id="dirStatus" role="status"></p>
+  <div class="line" id="dirActions" hidden>
+    <button id="syncNow">立即检查</button>
+    <button id="removeAllFolders" class="right revoke">撤回全部目录</button>
+  </div>
+</section>
+
+<dialog id="directoryDialog" aria-labelledby="dirHeading">
+  <header>
+    <div class="line">
+      <h2 id="dirHeading">选择目录</h2>
+      <span class="right" id="dirStep"></span>
+      <button id="dirClose" aria-label="关闭目录管理">×</button>
+    </div>
+    <p id="dirHint"></p>
+  </header>
+  <p id="dirError" role="alert" hidden></p>
+  <div id="pickFolders">
+    <div class="line" id="sourceBar">
+      <label for="sourceVault">笔记库</label>
+      <select id="sourceVault"></select>
+      <button id="findVault">从访达选择笔记库</button>
+    </div>
+    <div class="dirGrid">
+      <div class="treeSide">
+        <div class="dirLabel line">
+          <strong>笔记库目录</strong>
+          <small class="right">点箭头查看下一级</small>
+        </div>
+        <div id="folderTree" aria-label="目录列表" tabindex="0"></div>
+      </div>
+      <section id="scopePanel" aria-labelledby="scopeTitle">
+        <div class="dirLabel line">
+          <strong id="scopeTitle">已选目录</strong>
+          <span id="scopeCount" class="right"></span>
+        </div>
+        <div id="scopeList"></div>
+        <p id="autoNote">手动发布只上架本次确认的内容。开启自动同步后，该目录内符合条件的新增和修改会直接上架。</p>
+      </section>
+    </div>
+  </div>
+  <div id="scanningFolders" hidden>
+    <p id="scanLabel" role="status"></p>
+    <progress id="scanMeter" aria-label="处理进度"></progress>
+  </div>
+  <div id="reviewFolders" hidden>
+    <div id="reviewFilter" class="line">
+      <input type="search" id="dirSearch" placeholder="搜索标题或路径" aria-label="搜索标题或路径" autocomplete="off" spellcheck="false">
+      <select id="dirFilter" aria-label="筛选预览">
+        <option value="all">全部资料</option>
+        <option value="new">新增和修改</option>
+        <option value="off">已排除</option>
+        <option value="skip">已跳过</option>
+      </select>
+      <button id="exceptShown">排除筛选结果</button>
+    </div>
+    <div class="dirGrid">
+      <div id="fileList" tabindex="0" aria-label="待发布文件"></div>
+      <article id="filePreview" tabindex="0" aria-label="手机可见内容"></article>
+    </div>
+    <details id="reviewRules">
+      <summary id="ruleSummary"></summary>
+      <div id="finalScopes"></div>
+    </details>
+  </div>
+  <footer class="line">
+    <div id="dirCount" role="status"></div>
+    <button class="right" id="dirBack">取消</button>
+    <button id="dirNext" class="primary" disabled>预览资料</button>
+  </footer>
+</dialog>

@@ -1,0 +1,8 @@
+{
+  "cffi-2.1.1-cp313-cp313-macosx_11_0_arm64.whl": "19ee6127ee34de7d83ce3d371ebc5ed91addbdcc39f9ab15ce4eb35a4e534971",
+  "cffi-2.1.1-cp314-cp314-macosx_11_0_arm64.whl": "661c298b4821edebead0c91edd2b00374d67ad7c5a1f7a91d4442633b79d6a72",
+  "cryptography-51.0.1-cp311-abi3-macosx_11_0_arm64.whl": "bd30acaa76c9f3a0037cb2a9250558bf207b98b9fc97dc1322654986f8a789c2",
+  "fido2-2.3.0-py3-none-any.whl": "5fccd1751dcee50a27c2d437c5469b92eaaabc85611a7b63eb51e605247014ad",
+  "pycparser-3.12-py3-none-any.whl": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+  "segno-1.6.6-py3-none-any.whl": "28c7d081ed0cf935e0411293a465efd4d500704072cdb039778a2ab8736190c7"
+}

@@ -1,0 +1,100 @@
+#directoryPane { background:white; border:1px solid var(--line); border-radius:14px; padding:24px; margin-bottom:18px }
+#directoryPane h2 { flex:1 }
+#directoryPane .line button { white-space:nowrap }
+#dirStatus { font-size:13px; color:var(--muted); margin:16px 0 8px }
+#dirStatus.trouble,#dirError { color:var(--rust) }
+#dirActions { border-top:1px solid var(--line); padding-top:8px; margin-bottom:-8px }
+#dirActions button { margin-left:-8px }
+#dirActions button.right { margin-left:auto }
+#liveFolders { margin-top:14px }
+#liveFolders:empty { margin-top:0 }
+.dirLive { padding:12px 0; border-top:1px solid var(--line) }
+.dirLive.negative { margin-left:22px; color:var(--muted) }
+.entryInfo { flex:1; min-width:0; overflow-wrap:anywhere; text-align:left }
+.entryInfo strong,.entryInfo small { display:block; font-weight:400; line-height:1.55 }
+.entryInfo strong { font-size:15px; font-weight:550; color:var(--ink) }
+.entryInfo small { margin-top:4px }
+#directoryDialog[open] { display:flex; flex-direction:column; width:960px; height:min(720px,91dvh) }
+#directoryDialog header { padding:17px 24px 14px; border-bottom:1px solid var(--line) }
+#directoryDialog header h2 { font-size:19px }
+#dirStep { color:var(--muted); font-size:13px }
+#dirClose { font-size:23px; line-height:1; padding:6px 8px }
+#dirHint { color:var(--sub); font-size:13px; margin-top:3px }
+#dirError { padding:10px 24px; background:#ffefe6; font-size:13px }
+#pickFolders,#reviewFolders { flex:1; min-height:0; display:flex; flex-direction:column }
+#sourceBar,#reviewFilter { padding:14px 24px; border-bottom:1px solid var(--line) }
+#sourceBar label { font-weight:550 }
+#sourceBar select,#reviewFilter select,#dirSearch {
+  border:1px solid #c7d6ce; color:inherit; font:inherit; background:white; border-radius:8px;
+  min-height:38px; height:38px; padding:4px 12px; min-width:0
+}
+#sourceVault,#dirSearch { flex:1 }
+#dirSearch { max-width:none }
+#directoryDialog .dirGrid { flex:1; display:grid; min-height:0; grid-template-columns:minmax(0,1.12fr) minmax(0,1fr) }
+#directoryDialog #reviewFolders .dirGrid { grid-template-columns:minmax(0,.82fr) minmax(0,1fr) }
+.treeSide,#scopePanel { display:flex; flex-direction:column; min-height:0 }
+#scopePanel { background:var(--faint); border-left:1px solid var(--line) }
+.dirLabel { padding:18px 24px 8px }
+.dirLabel small,#scopeCount { color:var(--muted); font-size:12px }
+#scopeCount { background:var(--tint); border-radius:14px; padding:0 9px; color:var(--green) }
+#folderTree,#scopeList,#fileList,#filePreview {
+  overflow:auto; min-height:0; overscroll-behavior:contain; scrollbar-gutter:stable; flex:1
+}
+#scopeList { padding:4px 18px 12px 22px }
+#folderTree { padding:4px 12px 20px 16px }
+.subTree { margin-left:15px; padding-left:4px; border-left:1px solid var(--line) }
+.treeRow { display:flex; align-items:center; gap:3px; border-radius:6px }
+.treeRow:hover,.fileRow:hover { background:var(--faint) }
+.treeRow.explicit,.fileRow.active,.fileRow.active:hover { background:var(--tint) }
+.treeRow .dirCheck { flex:1; min-width:0; min-height:40px; padding:6px 6px 6px 0 }
+.treeRow .treeExpand { font:22px/1 system-ui; padding:6px; width:31px; height:36px; flex:none }
+.treeRow small,.splitScope { font-size:12px; white-space:nowrap; padding:6px 8px }
+.dirCheck { display:flex; align-items:center; gap:8px; overflow-wrap:anywhere; cursor:pointer }
+.dirCheck input { cursor:pointer; width:16px; height:16px; margin:0; flex:none; accent-color:var(--green) }
+.dirCheck:has(input:disabled) { opacity:.55; cursor:default }
+.dirCheck input:checked + span { color:var(--green); font-weight:550 }
+.scopeEmpty { margin:12px 0; color:var(--muted); max-width:310px }
+.emptyBranch { padding:10px 24px }
+.scopeCard { padding:12px 16px 14px; margin-bottom:10px; background:white; border-radius:9px; border:1px solid var(--line) }
+.scopeCard strong { overflow-wrap:anywhere }
+.scopeCard button { font-size:12px; white-space:nowrap; padding:4px; color:var(--rust) }
+.scopeChecks { display:flex; gap:10px 22px; flex-wrap:wrap; font-size:13px; margin-top:7px }
+#autoNote { padding:14px 22px; font-size:13px; border-top:1px solid var(--line); color:var(--sub) }
+#autoNote.enabled,#ruleSummary.allowAuto { color:#854807; background:#fff7e9 }
+#scanningFolders { margin:auto; text-align:center; padding:20px }
+#scanMeter { width:min(340px,70vw); accent-color:var(--green); margin-top:12px }
+#fileList { border-right:1px solid var(--line); padding:6px 10px }
+.fileRow { border-bottom:1px solid var(--line); display:flex; padding:10px 8px; align-items:start; gap:6px }
+.fileRow .dirCheck { padding:5px 0 4px 4px }
+.fileRow button { flex:1; min-width:0; padding:2px 4px; white-space:normal }
+.fileRow small { font-size:12px }
+.fileRow .dirCheck:has(input:not(:checked)) + button { opacity:.65 }
+.moreFiles { display:block; width:100%; margin:6px 0 }
+#filePreview { padding:24px 28px; overflow-wrap:anywhere; font:16px/1.85 var(--serif) }
+#filePreview h3 { font-size:22px; line-height:1.45; margin-bottom:16px }
+#filePreview h4 { font-size:18px; margin:14px 0 6px }
+#filePreview p { margin:0 0 12px; white-space:pre-wrap }
+#filePreview img { display:block; max-width:100%; height:auto; margin:0 auto 14px; border-radius:4px }
+.previewPager { justify-content:center; font:14px/1.6 system-ui; margin-bottom:12px }
+#reviewRules { border-top:1px solid var(--line); overflow:auto; max-height:26%; font-size:13px }
+#ruleSummary { padding:9px 24px; cursor:pointer; color:var(--green) }
+#finalScopes { padding:4px 24px 10px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 16px }
+#finalScopes strong { font-size:13px }
+#directoryDialog footer { padding:14px 24px }
+#dirCount { color:var(--sub); font-size:13px; overflow-wrap:anywhere }
+#directoryDialog footer button { white-space:nowrap }
+@media(max-width:760px) {
+  #directoryPane { padding:18px }
+  #directoryDialog header,#directoryDialog footer,#sourceBar,#reviewFilter { padding:10px 14px }
+  #directoryDialog .dirGrid,#directoryDialog #reviewFolders .dirGrid { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) minmax(0,1fr) }
+  #scopePanel,#filePreview { border-top:1px solid var(--line); border-left:0 }
+  .dirLabel { padding:8px 14px 2px }
+  #folderTree,#scopeList,#autoNote,#filePreview { padding:6px 12px }
+  .scopeCard { padding:6px 12px 10px }
+  #sourceBar,#reviewFilter,#directoryDialog footer { flex-wrap:wrap; gap:6px }
+  #reviewFilter button,#findVault { font-size:12px; padding:4px }
+  #dirSearch { flex-basis:100% }
+  #dirCount { flex-basis:100% }
+  #reviewRules { max-height:20% }
+  #dirHint,#autoNote { font-size:12px }
+}

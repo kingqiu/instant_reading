@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>轻阅 · 移动书架管理</title>
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/admin.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap line">
+      <span class="brand line">
+        <svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><rect width="36" height="36" fill="#195c4c" rx="11"/><path d="M6 13l10 4v11L6 24zm24 0l-10 4v11l10-4z" fill="#fffbe7"/><path d="M8 11l9 3 8-8-7 5z" fill="#efc27c"/><circle cx="12" cy="8" r="2.4" fill="#efc27c"/></svg>
+        轻阅
+      </span>
+      <span class="context">本机管理</span>
+      <small class="right">4B 试运行 · 虚拟资料</small>
+    </div>
+  </header>
+  <main>
+    <section id="gate" hidden>
+      <form id="unlock" autocomplete="off">
+        <h1>管理移动书架</h1>
+        <p class="muted">从「打开轻阅4B.command」的终端窗口复制一次性管理码。10 分钟内有效，过期后可在终端输入 r 并回车获取新码。</p>
+        <label for="code">本机管理码</label>
+        <input id="code" type="password" required pattern="[a-zA-Z0-9]{12}" placeholder="12 位字母或数字"
+          autocomplete="one-time-code" autocapitalize="none" spellcheck="false" aria-describedby="loginError">
+        <p id="loginError" role="alert"></p>
+        <button id="login" class="primary" type="submit">进入管理页</button>
+      </form>
+    </section>
+
+    <div class="wrap" id="desk" hidden>
+      <header class="landscape">
+        <h1>移动书架</h1>
+        <p>只发布选中的虚拟资料，未连接正式笔记库。</p>
+      </header>
+      <p id="connectionError" role="alert" hidden>暂时连不上本机管理服务，正在重试。未发布的选择已保留。</p>
+      <div class="layout">
+        <div class="collection">
+        <!-- DIRECTORY_MANAGER -->
+        <section class="shelf" aria-labelledby="choose">
+          <div class="line">
+            <h2 id="choose">允许在移动端阅读</h2>
+            <small id="published" class="right"></small>
+          </div>
+          <p class="muted">勾选要分享给已配对浏览器的资料，预览并确认后生效。</p>
+          <div id="items"></div>
+          <p id="conflict" role="alert" hidden>书架已在其他页面更新。请载入最新书架，再核对需要发布的资料。</p>
+          <footer class="line">
+            <span id="summary" role="status"></span>
+            <button id="reset" class="right" hidden>还原选择</button>
+            <button id="preview" class="primary">预览书架</button>
+          </footer>
+        </section>
+        </div>
+        <aside aria-labelledby="pairHeading">
+          <div class="line">
+            <h2 id="pairHeading">阅读设备</h2>
+            <span id="status" class="right"></span>
+          </div>
+          <p class="muted" id="help"></p>
+          <div id="pending" aria-live="polite"></div>
+          <button id="phoneStart" class="line primary" aria-controls="phonePanel" aria-expanded="false">
+            <svg width="17" height="19" viewBox="0 0 18 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="3" y="1" width="12" height="20" rx="3"/><path d="M8 17.5h2"/></svg>
+            用手机阅读
+          </button>
+          <section id="phonePanel" hidden aria-labelledby="phoneTitle">
+            <div class="line">
+              <strong id="phoneTitle" role="status"></strong>
+              <button id="phoneCancel" class="right">收起</button>
+            </div>
+            <div id="phoneBody"></div>
+          </section>
+          <a id="readerLink" class="line" target="_blank" rel="noopener noreferrer">
+            只在这台 Mac 预览
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3H3v10h10V9M9 2h5v5M14 2L7 9"/></svg>
+          </a>
+          <h3>已配对 <span id="deviceCount"></span></h3>
+          <div id="devices"></div>
+          <button id="access"></button>
+        </aside>
+      </div>
+      <p id="notice" role="status" hidden></p>
+    </div>
+  </main>
+
+  <dialog id="review" aria-labelledby="reviewTitle">
+    <header>
+      <div class="line">
+        <h2 id="reviewTitle">阅读端预览</h2>
+        <small class="right">预览有效期 3 分钟</small>
+      </div>
+      <p id="changes"></p>
+      <nav id="sections" aria-label="跳到预览资料"></nav>
+    </header>
+    <section id="pages" aria-label="待发布内容" tabindex="0"></section>
+    <footer class="line">
+      <small id="reviewHint" role="status"></small>
+      <button id="back" class="right" autofocus>返回调整</button>
+      <button id="publish" class="primary">确认发布</button>
+    </footer>
+  </dialog>
+  <dialog id="confirmAction" aria-labelledby="promptTitle" aria-describedby="promptBody">
+    <h2 id="promptTitle"></h2>
+    <p id="promptBody"></p>
+    <div class="line">
+      <button id="confirmNo" class="right" autofocus>取消</button>
+      <button id="confirmYes" class="danger">确认</button>
+    </div>
+  </dialog>
+</body>
+</html>

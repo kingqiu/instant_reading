@@ -1,0 +1,170 @@
+:root {
+  --ink:#1b2824; --muted:#61716a; --sub:#475b52; --line:#dfe6e2;
+  --green:#17614e; --tint:#e3f0e9; --faint:#f6f8f7; --rust:#a14426;
+  --serif:"Songti SC","STSong","Noto Serif CJK SC",serif;
+  font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--ink); font-variant-numeric:tabular-nums;
+}
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body,h1,h2,h3,p,figure { margin:0 }
+body { background:var(--faint) }
+body:has(dialog[open]) { overflow:hidden }
+button,input { color:inherit; font:inherit }
+button,a { background:transparent; font-weight:500; border:0; color:var(--green); text-decoration:none;
+  padding:7px 12px; border-radius:8px; cursor:pointer; white-space:nowrap }
+button:hover,a:hover { background:var(--tint) }
+button:disabled { cursor:default; opacity:.5 }
+:focus-visible { outline:2px solid var(--green); outline-offset:2px }
+.primary,.danger { color:white; background:var(--green); padding:9px 18px }
+.primary:hover { background:#104837 }
+.danger { background:var(--rust) }
+.danger:hover { background:#843719 }
+.muted,small,figcaption { color:var(--muted); font-size:13px }
+h1 { font:600 30px/1.4 var(--serif) }
+h2 { font-size:18px }
+h3 { font-size:14px }
+.line,.brand { display:flex; align-items:center; gap:10px }
+.right { margin-left:auto }
+.wrap { margin:auto; width:min(1080px,92%) }
+.top { background:white; border-bottom:1px solid var(--line) }
+.top .wrap { min-height:64px }
+.brand { gap:8px; font-size:21px; font-weight:600 }
+.context { border-left:1px solid var(--line); padding-left:16px; margin-left:6px; color:var(--sub) }
+#gate { max-width:448px; width:92%; margin:clamp(36px,11vh,126px) auto;
+  background:#fff; border:1px solid var(--line); border-radius:16px; overflow:hidden;
+  box-shadow:0 12px 48px #1238240a }
+#gate::before { content:""; display:block; height:116px; background:#e0e9e5 url(/lake.svg) 88% center/cover }
+#unlock { padding:28px 36px 36px }
+#unlock h1 { font-size:25px; margin-bottom:7px }
+#unlock label { display:block; font-weight:600; margin:25px 0 8px }
+#code { border:1px solid #bbcac2; padding:10px 14px; border-radius:8px; width:100%; height:46px;
+  font-size:18px; letter-spacing:.15em }
+#code::placeholder { font-size:14px; letter-spacing:normal; color:#727f79 }
+#login { width:100%; min-height:44px; margin-top:18px }
+[role="alert"] { color:var(--rust); margin-top:12px }
+#loginError:empty { margin-top:0 }
+
+#desk { padding:24px 0 52px }
+.landscape { background:#f8f5e9 url(/lake.svg) right center/cover; border-radius:14px;
+  padding:24px 32px; overflow:hidden; color:#133d3d }
+.landscape p { color:var(--sub); margin:5px 0 4px }
+.layout { display:grid; grid-template-columns:minmax(0,1fr) 330px; gap:24px; align-items:start; margin-top:22px }
+.shelf,aside { background:white; border:1px solid var(--line); border-radius:14px; padding:24px }
+.layout .muted { margin-top:6px }
+#items { margin-top:18px }
+.book { padding:14px 0; border-top:1px solid var(--line) }
+.book .line { align-items:flex-start }
+.book label { display:flex; align-items:center; gap:10px; cursor:pointer; min-width:0 }
+.book input { margin:0; flex:none; cursor:pointer; width:17px; height:17px; accent-color:var(--green) }
+.book .title { align-items:flex-start; gap:14px; flex:1; overflow-wrap:anywhere }
+.book .title span { font-size:16px; font-weight:550; line-height:1.55 }
+.book .pick { margin-top:4px }
+.book small { display:block; line-height:1.5; font-weight:400; margin-top:4px }
+.book .options { margin:10px 0 0 31px; display:flex; flex-wrap:wrap; gap:12px 20px;
+  color:var(--sub); font-size:13px }
+.book .options input { width:15px; height:15px }
+.book .options .warning { color:var(--rust) }
+.book:has(.pick:checked) .title { color:var(--green) }
+.book .withdraw,.revoke { color:var(--rust); padding:5px 8px; margin-right:-8px; font-size:13px }
+.book .withdraw:hover,.revoke:hover,.deny:hover,#access:not(.paused):hover { background:#fff1ec }
+footer { padding-top:16px; border-top:1px solid var(--line) }
+.shelf footer { position:sticky; bottom:0; background:white; margin:0 -4px -12px; padding:14px 4px 12px }
+#preview { margin-left:auto }
+#reset:not([hidden]) + #preview { margin-left:0 }
+#summary { color:var(--sub); font-size:13px }
+#conflict { margin:0 0 16px }
+#notice { position:fixed; bottom:22px; left:50%; transform:translateX(-50%);
+  background:var(--ink); color:white; padding:10px 18px; border-radius:8px;
+  width:max-content; max-width:90%; box-shadow:0 5px 20px #18281d14; z-index:1 }
+#notice.warning { background:var(--rust) }
+
+aside { position:sticky; top:16px; max-height:calc(100dvh - 32px); overflow:auto }
+aside h3 { border-top:1px solid var(--line); padding-top:16px; margin:20px 0 6px }
+#readerLink,#phoneStart { width:100%; min-height:40px; margin-top:12px; justify-content:center }
+#readerLink { background:var(--tint) }
+#readerLink:hover { background:#d7e9df }
+#phonePanel { margin-top:14px; padding:12px 14px 14px; border-radius:12px; background:var(--faint);
+  border:1px solid var(--line); overflow-wrap:anywhere; font-size:13px; color:var(--sub) }
+#phoneTitle { font-size:15px; color:var(--green) }
+#phoneCancel { padding:4px 0 4px 8px }
+#phonePanel p,#phonePanel label,#phonePanel details { display:block; margin-top:8px }
+#phonePanel summary { color:var(--green); cursor:pointer }
+#phonePanel select,#phoneUrl { font:inherit; color:var(--ink); width:100%; padding:7px;
+  border:1px solid #bfcec6; background:white; border-radius:6px; margin-top:5px }
+#phonePanel code { display:block; margin-top:4px; color:var(--ink); user-select:all }
+#phonePanel .disclosure { color:#7e481c }
+#phonePanel .primary,#phoneRefresh,#phoneClose { display:block; margin-top:12px; width:100% }
+#phoneRefresh,#phoneClose { background:white; border:1px solid var(--line) }
+#phoneClose { color:var(--rust) }
+#phonePanel img { display:block; width:min(100%,186px); margin:10px auto 6px; image-rendering:pixelated }
+#phonePanel .appQR { width:min(100%,144px) }
+#phonePanel .caption { display:block; text-align:center }
+#phonePanel:has(#phoneClose) { background:#f1f8f4; border-color:#cbdfd3 }
+#phonePanel .copy { margin-top:6px; padding:5px 0 }
+.pair .channel,.device .channel { display:block; font-size:12px; font-weight:400; color:var(--muted) }
+.device bdi { flex:1 }
+#status { color:var(--green); font-size:13px }
+#status::before { content:""; display:inline-block; background:currentColor; width:7px; height:7px;
+  border-radius:50%; vertical-align:2px; margin-right:6px }
+#status.paused { color:var(--rust) }
+.pair { background:var(--faint); border-radius:10px; padding:14px; margin-top:16px }
+.pair bdi,.device bdi { overflow-wrap:anywhere; min-width:0; font-weight:500 }
+.pair small { white-space:nowrap }
+.pair .code { font:600 28px/1.5 ui-monospace,Menlo,monospace; color:var(--green); letter-spacing:.14em; margin:4px 0 10px }
+.pair .approve { padding:8px 12px; font-size:13px }
+.pair .deny { color:var(--rust) }
+.device { padding:4px 0; border-bottom:1px solid var(--line) }
+.device:last-child { border:0 }
+#access { display:block; width:100%; border:1px solid var(--line); margin-top:20px; color:var(--rust) }
+#access.paused { color:var(--green) }
+
+dialog { border:0; padding:0; border-radius:14px; color:inherit;
+  box-shadow:0 18px 70px #13281e24; max-width:94%; max-height:92dvh }
+dialog::backdrop { background:#14281f66 }
+#confirmAction { padding:24px; width:398px }
+#promptBody { overflow-wrap:anywhere; color:var(--sub); margin:10px 0 22px }
+#review[open] { width:770px; display:flex; flex-direction:column }
+#review header { border-bottom:1px solid var(--line); padding:16px 24px }
+#changes { color:var(--sub); overflow-wrap:anywhere; margin-top:4px }
+#sections { display:flex; overflow:auto; gap:4px; margin:8px -8px -6px }
+#sections:empty { margin:0 }
+#sections button { padding:6px 8px; font-size:13px }
+#pages { padding:24px 36px; min-height:0; overflow:auto; overscroll-behavior:contain }
+#pages article { overflow-wrap:anywhere; font:17px/1.95 var(--serif) }
+#pages article + article { margin-top:32px; border-top:1px solid var(--line); padding-top:24px }
+#pages article h2 { font-size:24px; line-height:1.4 }
+#pages article h3 { margin-top:18px; font-size:20px }
+#pages article p { margin:10px 0; white-space:pre-wrap }
+#pages article .annotation { border-left:3px solid #e2b773; padding:8px 14px;
+  background:#fcf8ed; font:14px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif }
+#pages figure { margin-top:16px }
+#pages img { display:block; margin:auto; max-width:100%; max-height:55dvh; border-radius:8px }
+#pages iframe { display:block; border:1px solid var(--line); width:100%; height:55dvh }
+#pages figcaption { margin-top:4px; text-align:center }
+#pages summary { cursor:pointer; margin-top:10px; color:var(--green); font:14px/1.8 -apple-system,sans-serif }
+#review footer { padding:14px 24px }
+#reviewHint.warning { color:var(--rust) }
+
+@media(max-width:880px) {
+  .layout { grid-template-columns:minmax(0,1fr) 280px; gap:14px }
+  .shelf,aside { padding:18px }
+  .book .title span { font-size:15px }
+}
+@media(max-width:760px) {
+  .top .wrap { min-height:56px }
+  .brand { font-size:18px }
+  .brand svg { width:28px }
+  .context { font-size:13px; padding-left:10px; margin-left:0 }
+  .top small { font-size:12px }
+  .layout { display:flex; flex-direction:column; align-items:stretch; margin-top:14px }
+  aside { position:static; max-height:none; order:-1 }
+  .landscape { padding:18px; background-position:center; background-image:linear-gradient(90deg,#f8f5e9 15%,#f8f5e980 60%,transparent),url(/lake.svg) }
+  .landscape h1 { font-size:24px }
+  .landscape p { font-size:13px }
+  #unlock { padding:22px }
+  #desk { padding-top:14px }
+  .shelf footer,#review footer { flex-wrap:wrap; gap:6px }
+  #summary,#reviewHint { flex:1 0 100% }
+  #review footer,#review header,#pages { padding:12px 16px }
+}

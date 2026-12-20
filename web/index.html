@@ -7,6 +7,8 @@
 <script defer src="/web/resident.js"></script>
 <script defer src="/web/selection.js"></script><script defer src="/web/minutes-people.js"></script><script defer src="/web/minutes.js"></script><script defer src="/web/app.js"></script><script defer src="/web/quick.js"></script>
 <script defer src="/web/visibility.js"></script>
+<link rel="stylesheet" href="/web/stars.css">
+<script defer src="/web/stars.js"></script>
 </head><body>
 <header id="topbar"><div class="wrap"><button id="brand" class="brand"><svg viewBox="0 0 36 36" class="logo" aria-hidden="true"><rect width="36" height="36" fill="#195c4c" rx="11"/><path d="M6 13l10 4v11L6 24zm24 0l-10 4v11l10-4z" fill="#fffbe7"/><path d="M8 11l9 3 8-8-7 5z" fill="#efc27c"/><circle cx="12" cy="8" r="2.4" fill="#efc27c"/></svg>轻阅</button>
 <nav aria-label="主导航"><button data-tab="home">笔记库</button><button data-tab="recent">最近打开</button><button data-tab="star">我的星标</button></nav>
@@ -24,6 +26,7 @@
 <button class="picker" id="category" aria-haspopup="dialog"><span id="categoryLabel">分类</span><span data-i="down"></span></button>
 <button id="options" aria-label="搜索范围和排序" title="搜索、排序与管理平时不显示" class="square" aria-haspopup="dialog"><span data-i="options"></span></button></div>
 <p id="visibilityWarning" role="alert" hidden></p>
+<div id="starBar" hidden><button id="starSetup" aria-haspopup="dialog">连接移动书架</button><button id="oldPreview" aria-haspopup="dialog" hidden>导入旧星标</button></div>
 <div class="modes"><select id="channel" aria-label="检索内容"><option value="all">全部内容</option><option value="body">正文</option><option value="note">标注</option><option value="idea">我的想法</option></select><select id="viewMode" aria-label="结果视图"><option value="group">按文章</option><option value="file">按文件</option></select></div>
 <div id="filters" class="switch" aria-label="按类型筛选"></div>
 </div>
@@ -61,6 +64,43 @@
 <div id="summary">等待连接</div><p id="residentInfo" class="note" hidden></p><div class="settingsFoot"><button id="help" class="btn">使用说明</button><button id="exit" class="btn">退出本地服务</button></div></dialog>
 <dialog id="annotations" aria-labelledby="markHeading"><div class="line"><h2 id="markHeading">阅读标注</h2><button id="markClose" class="square" aria-label="关闭"><span data-i="close"></span></button></div><div id="annotationList"></div></dialog>
 <dialog id="headerMenu" aria-label="更多阅读操作"></dialog>
+<dialog id="resumeOptions" aria-labelledby="resumeHeading">
+  <div class="line"><h2 id="resumeHeading">从哪里继续读</h2><button class="square" data-close aria-label="关闭">×</button></div>
+  <button class="btn" id="resumePhone"><strong>接着手机读</strong><span></span></button>
+  <button class="btn" id="resumeLocal"><strong>回到本机位置</strong><span></span></button>
+  <p id="resumeNotice" role="status"></p>
+</dialog>
+<dialog id="starPanel" aria-labelledby="starHeading">
+  <div class="line"><h2 id="starHeading">连接移动书架</h2><button class="square" id="closeStars" aria-label="关闭">×</button></div>
+  <p id="starHelp"></p>
+  <section id="starConnect" hidden>
+    <div id="starDeviceBox" hidden>
+      <label for="starDevice">移动书架所在的 Mac</label>
+      <select id="starDevice"></select>
+    </div>
+    <div id="starProgress" role="status"></div>
+    <div class="line">
+      <button class="btn" id="starCancel" hidden>取消连接</button>
+      <button class="btn primary" id="starNext" hidden>重新查找</button>
+    </div>
+  </section>
+  <div id="starReview" hidden>
+    <div class="line"><label><input type="checkbox" id="starAll"> 全选</label><span id="starCount"></span></div>
+    <div id="starChoices"></div>
+    <button class="btn primary" id="starImport" disabled>将选中的资料加入移动书架</button>
+  </div>
+  <section id="starReport" hidden>
+    <div id="starWaiting"></div>
+    <div class="line"><button class="btn" id="starPast">导入旧星标</button><button class="btn" id="starDisconnect">断开此电脑</button></div>
+  </section>
+  <section id="starVerify" hidden>
+    <label for="starTarget">本机文件在笔记库中的路径</label>
+    <div class="line"><input id="starTarget" maxlength="3000" autocomplete="off" spellcheck="false"><button id="starInspect" class="btn">查看版本</button></div>
+    <div id="starVersion" aria-live="polite"></div>
+    <div class="line"><button class="btn" id="starReturn">返回</button><button class="btn primary" id="starRecheck" disabled>确认使用这份</button></div>
+  </section>
+  <p role="status" id="starFeedback"></p>
+</dialog>
 <dialog id="contents" aria-label="阅读导航"><div class="line"><h2>阅读导航</h2><button class="square" data-close aria-label="关闭"><span data-i="close"></span></button></div><div id="headerDetails"></div><aside id="side"></aside></dialog>
 <div id="toast" role="status" hidden></div>
 <dialog id="dialog"><div class="line"><h2 id="dTitle"></h2><button id="close" aria-label="关闭"><span data-i="close"></span></button></div><div id="detail"></div></dialog>

@@ -33,6 +33,11 @@ def new(ctx,origin,errors,requests):
         if u.netloc!=urlsplit(origin).netloc or u.scheme!='http':
             errors.append('unrelated');return r.abort()
         requests.append((req.method,u.path))
+        if req.method=='POST' and u.path=='/stars':
+            # Startup reads star status. No connection, import, change or withdrawal is expected here.
+            if u.query or req.post_data_json!={'action':'status'}:
+                errors.append('unexpected star operation');return r.abort()
+            return r.continue_()
         if req.method=='POST' and u.path not in ('/hello','/status','/read','/annotations','/resolve','/search','/visibility','/bye'):
             errors.append('unplanned '+u.path);return r.abort()
         return r.continue_()
@@ -61,7 +66,7 @@ def test(pw,comet):
             p.goto(origin)
             expect(p.locator('#rows')).to_contain_text('打开轻阅')
             assert not p.locator('#rows .row').count()
-            assert not any(v[1] in ('/search','/read') for v in requests)
+            assert not any(v[1] in ('/search','/read','/stars') for v in requests)
             p.close()
             p=new(ctx,origin,errors,requests)
             p.goto(srv.boot)
@@ -69,6 +74,7 @@ def test(pw,comet):
             assert not p.locator('#rows .row').count()
             (root/'.obsidian').mkdir()
             ready(p)
+            assert ('POST','/stars') in requests
             p.locator('#menu').click()
             expect(p.locator('#residentInfo')).to_contain_text('随本机账户登录启动')
             expect(p.locator('#exit')).to_have_text('暂时停止服务')

@@ -12,9 +12,14 @@ from visibility import Visibility
 import htmlpreview, annotations, hashlib, hmac, base64, stat, tempfile
 
 HERE=Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE/'mobile'))
+from star_client import DesktopStars
+from transport import Refusal
 WEB=HERE/'web'
 STATIC={'/':'index.html',**{'/web/'+x:x for x in ('style.css','app.js','minutes.js','minutes-people.js','visibility.js','visibility.css','selection.js','quick.js','quick.css','render.js','lake.svg','vendor/marked.umd.js')}}
 STATIC['/web/resident.js']='resident.js'
+STATIC['/web/stars.js']='stars.js'
+STATIC['/web/stars.css']='stars.css'
 PORT=17839
 def production():
     if not VAULT_ID:
@@ -146,7 +151,9 @@ class Local(ThreadingHTTPServer):
         vault=VAULT_ID if VAULT_ID and store.backup.parent==STATE and store.root==production() else hashlib.sha256(os.fsencode(store.root.resolve())).hexdigest()
         self.store=store
         self.visibility=Visibility(store.backup.parent/'浏览偏好'/(vault+'.json'))
-        self.index=Index(store)  # Publish last: requests wait for a fully wired store.
+        index=Index(store)
+        self.stars=DesktopStars(store.root,store.backup.parent,index,VAULT_ID if vault==VAULT_ID else '')
+        self.index=index  # Publish last: requests wait for a fully wired store.
 
     def await_vault(self):
         # At login Google Drive may appear after launchd starts the listener.
@@ -160,6 +167,7 @@ class Local(ThreadingHTTPServer):
                 delay=min(15,delay*2)
     def server_close(self):
         if hasattr(self,'stop_waiting'):self.stop_waiting.set()
+        if hasattr(self,'stars'):self.stars.close()
         super().server_close()
     def handle_error(self,request,address):pass
     def service_actions(self):
@@ -232,12 +240,18 @@ class Handler(BaseHTTPRequestHandler):
                 hello['pair']=base64.b64encode(s.seed).decode('ascii')
             return self.result(hello)
         if idx is None:raise StoreError(503,'正在等待本机笔记库，轻阅会自动重试。')
+        if action=='/stars':
+            try:
+                return self.result(s.stars.handle(a))
+            except Refusal as exc:
+                return self.result(exc.payload,exc.status)
         idx.ready.wait(6)
         p=a.get('path','')
         if action=='/status':
             if a.get('refresh'):idx.wake.set()
             if not a.get('hidden'):idx.touch()
             state=idx.status()
+            state['stars']=s.stars.state()
             state['visibilityRevision']=s.visibility.snapshot(idx.data[0])[1]
             if p:state['modified']=idx.data[0].get(p,{}).get('time')
             return self.result(state)
