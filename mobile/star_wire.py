@@ -1,8 +1,9 @@
 """The original private HTTPS address, two independent roles.
 
 The Mac client never receives a phone cookie, an admin session, document bytes,
-a list of vault contents, or a folder operation. Only user-selected stars travel
-between the computers. The Mini grants a single enrollment to one verified
+a list of vault contents, or a folder operation. A separate opt-in permits
+personal annotations for readable editions, on the same signed connection.
+The Mini grants a single enrollment to one verified
 Mac. Only the two services ever handle enrollment credentials.
 """
 import hashlib
@@ -216,8 +217,9 @@ class ComputerLink:
         require(type(packet) is dict and type(packet.get('payload')) is dict)
         payload=packet['payload']
         kind=payload.get('kind')
-        require(kind in ('probe','connect','sync'))
-        fields={'probe':{'pin','attempt'},'connect':{'samples','client'},'sync':{'seq','ops'}}
+        require(kind in ('probe','connect','sync','ink'))
+        fields={'probe':{'pin','attempt'},'connect':{'samples','client'},'sync':{'seq','ops'},
+                'ink':{'report'}}
         require(payload.keys()=={'kind','nonce','ts'}|fields[kind] and
                 type(payload['nonce']) is str and re.fullmatch('[a-f0-9]{32}',payload['nonce'])
                 and type(payload['ts']) is int)
@@ -282,6 +284,11 @@ class ComputerLink:
                 self.clear()
             else:
                 current_peer=live['peer']
+                if kind=='ink':
+                    require(current_peer and current_peer['secret']==secret and current_peer['pin']==pin,
+                            403,'closed')
+                    following=self.app.store.ink.accept(live['vault']['id'],payload['report'])
+                    return self.response(secret,payload,dict(pin=pin,following=following))
                 seq=payload['seq']
                 require(current_peer and current_peer['secret']==secret and current_peer['pin']==pin
                         and type(seq) is int and 0<=seq<=2**53 and type(payload['ops']) is list)
@@ -295,7 +302,14 @@ class ComputerLink:
             saved=self.shelf.table['peer']
             status.update(pin=pin,ack=saved['seq'],receipt=saved.get('receipt',{}))
             if kind=='sync':
+                status['inkVersion']=1
                 status['reading']=self.shelf.phone_position()
+                try:
+                    tasks=self.app.store.ink.tasks(live['vault']['id'])
+                    if tasks:
+                        status['ink']=tasks
+                except (OSError,ValueError,Refusal):
+                    pass  # An unavailable private ledger must not stall a withdrawal.
             return self.response(secret,payload,status)
 
     def probe(self,payload,pin,name):

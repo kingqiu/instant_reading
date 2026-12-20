@@ -37,6 +37,7 @@ let readingTimer, movedByUser=false, manualPoint=false, savingPoint=null, canScr
 let shelf = [], position = 0, openedRev = 0, conflict = null;
 let listSeq = 0, bookSeq = 0;
 let suspended = document.hidden;
+const ink = permanent ? createInk() : null;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -70,6 +71,7 @@ function gate(state, data = {}) {
 }
 
 function closeBook() {
+  ink?.close();
   clearTimeout(readingTimer);
   movedByUser=manualPoint=false;
   savingPoint=writing=null;
@@ -91,8 +93,9 @@ function closeBook() {
   selectRow();
 }
 
-// 先使旧请求失效，再清除资料、图片和 PDF。切到后台时仅在内存保留定位标识。
+// 切到后台即清除正文和面板。只在内存中保留定位标识和待确认操作。
 function seal(reason, remember = false) {
+  ink?.seal(remember);
   session.abort();
   session = new AbortController();
   clearTimeout(pulseTimer);
@@ -118,6 +121,7 @@ function seal(reason, remember = false) {
   $('sectionFilter').hidden=true;
   for (const id of ['device','resumeTitle','savedAt','total','invitation','intro','begin','toast']) $(id).textContent = '';
   gate(reason);
+  if (ink?.waiting && reason==='offline') $('hint').textContent+=' 划线或想法待保存，请勿关闭页面。';
 }
 
 function schedule(delay) {
@@ -141,6 +145,9 @@ async function post(endpoint, body = {}) {
     });
     const data = await response.json();
     if (scope !== session || document.hidden || suspended) return null;
+    if (endpoint==='ink' && !response.ok && response.status!==401) {
+      return {error:response.status>=500||response.status===429?'retry':data.error||'failed'};
+    }
     if (endpoint === 'status' && !response.ok) throw new Error();
     if ([401,403,404].includes(response.status)) {
       seal('checking');
@@ -157,6 +164,7 @@ async function post(endpoint, body = {}) {
     }
     return data;
   } catch {
+    if (endpoint==='ink' && scope===session && !document.hidden && !suspended) return {error:'retry'};
     if (scope === session) {
       seal('offline', true);
       schedule(4000);
@@ -200,6 +208,7 @@ async function check() {
         const current=findBook(book);
         const revised=!current&&book.starred&&shelf.find(b=>b.starred&&b.id===book.id);
         if(revised){
+          ink?.close(true);
           // Same verified file, updated in place. Keep the current rendering
           // but never apply an obsolete position to the replacement text.
           clearTimeout(readingTimer);
@@ -247,6 +256,7 @@ async function check() {
     } else if (data.progress) {
       updateProgress(data.progress);
     }
+    ink?.ready(data.ink||'');
     schedule(5000);
     return;
   }
@@ -692,6 +702,7 @@ async function openBook(item, start, originalRev, pending=null) {
   $('chapter').hidden = !['md','html'].includes(book.kind);
   document.body.classList.add('reading');
   if (!$('chapter').hidden) article();
+  ink?.open();
   $('content').focus({preventScroll:true});
   locate(start ?? book.start ?? 0, true);
   // No text, cookies or drafts go to local storage. Reuse only the exact

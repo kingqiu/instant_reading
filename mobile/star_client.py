@@ -36,6 +36,7 @@ class DesktopStars:
         self.registration=registration
         self.scope=key('stars',registration,str(root))
         self.file=Path(settings)/'星标连接'/(self.scope+'.json')
+        self.review_folder=self.file.parent/('手机划线待核对-'+self.scope)
         self.lock=threading.RLock()
         self.serial=threading.Lock()
         self.wake=threading.Event()
@@ -55,6 +56,8 @@ class DesktopStars:
         self.phase=''
         self.round=0
         self.checks={}
+        self.archive=None
+        self.ink_issue=False
         try:
             if not self.file.parent.exists():
                 return
@@ -232,6 +235,9 @@ class DesktopStars:
                 result['pairing']=dict(phase=self.phase,name=self.intent['name'])
             if not data:
                 return result
+            result['inkIssue']=self.ink_issue
+            result['inkDrafts']=not self.review_folder.is_symlink() and self.review_folder.is_dir() and any(
+                self.review_folder.glob('*.txt'))
             items={}
             withdrawing=[]
             replaced={q['op']['id'] for q in data['pending'].values() if q['op']['id']}
@@ -852,3 +858,15 @@ class DesktopStars:
                 raise
             require(not batch or result['ack']==data['seq'],409,'stale')
             self.accept(data,result,source)
+            if not result.get('ink'):
+                self.ink_issue=False
+            if result.get('ink') and not withdrawing and not self.stop.is_set():
+                # An unavailable annotation record must never block new stars
+                # or be mistaken for a disconnected private link.
+                try:
+                    from ink_archive import Archive
+                    if self.archive is None:
+                        self.archive=Archive(self)
+                    self.ink_issue=not self.archive.sync(data,source,result['ink'],exchange)
+                except Exception:
+                    self.ink_issue=True

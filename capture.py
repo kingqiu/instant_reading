@@ -261,7 +261,7 @@ def _duplicate(items,quote,anchor,force):
     return ambiguous
 
 
-def _append(original,rows,quote,idea,anchor,html,stamp):
+def _append(original,rows,quote,idea,anchor,html,stamp,*,mobile_id=None):
     """Insert before the next section. Keep the surrounding text and line endings."""
     headings = list(re.finditer(r'^## 标注记录[ \t]*\r?$',original,re.M))
     guard(len(headings)==1)
@@ -270,6 +270,10 @@ def _append(original,rows,quote,idea,anchor,html,stamp):
     style = 'highlight-with-note' if idea else 'highlight'
     digest = _hash(f'{stamp}:{quote}:{idea}:{style}:')
     ident = 'ann_'+stamp[:10].replace('-','')+'_'+stamp[11:19].replace(':','')+'_'+digest[:4]
+    if mobile_id is not None:
+        guard(re.fullmatch(r'[0-9a-f]{32}',mobile_id))
+        ident='ann_qym_'+mobile_id
+        guard(not any(row['id']==ident for row in rows))
     while any(row['id']==ident for row in rows):
         ident = ident.rsplit('_',1)[0]+'_'+secrets.token_hex(4)
     lines = ['### '+ident,'','- time: '+stamp,'- capture_source: qingyue',

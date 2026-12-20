@@ -23,6 +23,13 @@ MAX_MANIFEST = 32 << 20
 LABELS = {'md':'Markdown','html':'HTML · 纯文字','gallery':'图片','pdf':'PDF'}
 
 
+def check_path(path):
+    # The annotation archive (including its attachments) is never an
+    # article directory. A broad ancestor approval cannot publish it.
+    if 'reading-notes' in normalized(path).split('/')[:-1]:
+        raise SourceIssue('private')
+
+
 class Copies:
     def __init__(self,root,subdir='published'):
         self.root=private_dir(root/subdir)
@@ -58,10 +65,12 @@ class Copies:
                 (self.root/name).unlink(missing_ok=True)
 
     def convert(self,vault,path,spec,rules,raster,stop):
+        check_path(path)
         raw=vault.read(path,spec,rules)
         return self.render(path,spec,raw,raster,stop)
 
     def render(self,path,spec,raw,raster,stop):
+        check_path(path)
         kind=spec['kind']
         saved=[]
         size=0
@@ -86,7 +95,7 @@ class Copies:
         if not title or not count:
             raise SourceIssue('format')
         return dict(id=secrets.token_hex(12),seed=secrets.token_hex(16),spec=spec,title=title,
-                    count=count,copies=saved,bytes=size)
+                    count=count,copies=saved,bytes=size,screened=True)
 
 
 def check_limits(rows):
@@ -105,6 +114,19 @@ def project(copies,record,rules,previous,automatic,registry,stop,progress):
     pins=vault.boundaries(rules,previous)
     incoming,issues=vault.inventory(rules,stop,automatic,pins.values())
     rows={}
+    def reuse(path,row):
+        check_path(path)
+        spec=row['spec']
+        if not row.get('screened') and spec['kind'] in ('md','html'):
+            # Before R8 the folder exporter stripped front matter, so a
+            # cached copy alone cannot tell an article from a personal record.
+            # Only recheck that exact approved file, never update a manual
+            # publication with different content or change its reader ID.
+            title,body=extract(path,spec['kind'],vault.read(path,spec,rules))
+            if title!=row['title'] or [hashlib.sha256(encode(body)).hexdigest()]!=row['copies']:
+                raise SourceIssue('stale')
+            return dict(row,screened=True)
+        return row
     if automatic:
         # No newly added or changed manual material can ride along on a sync.
         # A disappeared or changed source loses its old publication.
@@ -116,7 +138,7 @@ def project(copies,record,rules,previous,automatic,registry,stop,progress):
                 if folder and not rules[folder]['auto']:
                     try:
                         vault.check(path,row['spec'],root,folder,rules[folder]['id'])
-                        rows[path]=row
+                        rows[path]=reuse(path,row)
                     except (OSError,SourceIssue):
                         issues[path]='manual'
     if len(incoming)>MAX_ITEMS:
@@ -134,19 +156,19 @@ def project(copies,record,rules,previous,automatic,registry,stop,progress):
                 # Show moved or renamed exclusions unchecked on a fresh preview.
                 excluded[path]=spec['identity']
             old = entries.get(path)
-            if old and old['spec']==spec:
-                rows[path]=old
-            else:
-                try:
+            try:
+                if old and old['spec']==spec:
+                    rows[path]=reuse(path,old)
+                else:
                     rows[path]=copies.convert(vault,path,spec,rules,raster,stop)
-                except SourceIssue as exc:
-                    if exc.reason in ('cancelled','space','capacity','corrupt'):
-                        raise
-                    issues[path]=exc.reason
-                    continue
-                except OSError:
-                    issues[path]='unavailable'
-                    continue
+            except SourceIssue as exc:
+                if exc.reason in ('cancelled','space','capacity','corrupt'):
+                    raise
+                issues[path]=exc.reason
+                continue
+            except OSError:
+                issues[path]='unavailable'
+                continue
             size+=rows[path]['bytes']
             if size>MAX_TOTAL:
                 raise SourceIssue('capacity')

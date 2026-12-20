@@ -23,7 +23,8 @@ class TrustedReader(Reader):
         # an old revision, a stale reply or cached authorization usable.
         try:
             send_packet(self.broker, request)
-            reply = receive_packet(self.broker, MAX_MESSAGE if "fetch" in request else 16384)
+            reply = receive_packet(self.broker, MAX_MESSAGE if "fetch" in request or
+                                   request.get("action")=="ink" else 16384)
         except (ValueError, OSError, EOFError):
             self.enabled = False
             self.disconnect_phone()
@@ -107,6 +108,11 @@ class TrustedReader(Reader):
         if result["state"] == "ready":
             result["continuity"] = self.continuity(link,d)
             result["remembered"] = True
+            if self.directory:
+                epoch=self.rpc(grant=link["grant"],action="ink-access",proof=claim["browser"] if first else proof,
+                               args={})["epoch"]
+                if epoch:
+                    result["ink"]=epoch
             result["first"] = first
             result["passkey"] = self.passkeys and d["passkey"]
             result["enroll"] = self.passkeys and d["fresh"] and not d["passkey"] and (
@@ -206,6 +212,14 @@ class TrustedReader(Reader):
                 if op == "register-finish":
                     d["passkey"] = True
                 return result, None
+            if path=="/api/ink":
+                self.require_access(key)
+                require(self.directory and link is self.phone and d and d.get("proof")==digest(proof)
+                        and args.get("continuity")==self.continuity(link,d),403,"ink-denied")
+                require("revision" not in args)
+                request={k:v for k,v in args.items() if k!="continuity"}
+                return self.rpc(grant=link["grant"],action="ink",proof=proof,
+                                args=dict(request,revision=self.revision)),None
             if path in ("/api/book","/api/progress") and "continuity" in args:
                 self.require_access(key)
                 require(args["continuity"]==self.continuity(link,d),403,"changed")

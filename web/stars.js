@@ -70,7 +70,7 @@ window.StarDesk=(()=>{
   const pending=['撤回中','待核对','等待文件','受保护','待同步'].filter(k=>counts.has(k)).map(k=>k+' '+counts.get(k)).join(' · ');
   $('starSetup').textContent=state?.pairing?(state.pairing.phase==='paused'?'继续连接':'查看连接进度'):
     !enabled?'连接移动书架':state.issue==='closed'?'管理电脑连接':
-    pending||(state.issue?'星标待同步':'已连接移动书架');
+    pending||(state.issue?'星标待同步':state.inkDrafts?'手机划线待核对':state.inkIssue?'手机标注待同步':'已连接移动书架');
   $('oldPreview').hidden=$('starPast').hidden=!enabled||!legacy.size
  }
  function receive(data,force=false){
@@ -162,6 +162,8 @@ window.StarDesk=(()=>{
  function showReport(){
   const waiting=exceptions();
   $('starHelp').textContent=state.issue?reasons[state.issue]||'暂时无法同步。':'新星标自动上架。手机只展示已能打开的内容，同篇译稿合并显示。';
+  if(state.inkDrafts)$('starHelp').textContent+=' 原文或记录有变化，未覆盖原记录。草稿保存在本机轻阅设置的「星标连接 → 手机划线待核对」文件夹中。';
+  if(state.inkIssue)$('starHelp').textContent+=' 暂时无法核对部分手机标注，将自动重试。';
   const holder=$('starWaiting');
   const before=holder.scrollTop;
   holder.replaceChildren();

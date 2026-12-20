@@ -122,8 +122,13 @@
     const pre=anchor.prefix||'',post=anchor.suffix||'';
     const before=text.slice(Math.max(0,last.start-pre.length-64),last.start);
     const after=text.slice(last.end,last.end+post.length+64);
-    if((!pre||before.endsWith(pre)||at&&norm(before).endsWith(norm(pre)))&&
-       (!post||after.startsWith(post)||at&&norm(after).startsWith(norm(post)))){
+    // The mobile projection inserts a break between visible paragraphs.
+    // Adjacent HTML blocks need not include one in their raw text nodes.
+    const contextual=(left,right)=>
+     (!pre||norm(left).endsWith(norm(pre)))&&(!post||norm(right).startsWith(norm(post)));
+    if((pre||post)&&(((!pre||before.endsWith(pre))&&(!post||after.startsWith(post)))||
+       at&&(contextual(before,after)||contextual(haystack.slice(Math.max(0,i-pre.length-64),i),
+          haystack.slice(end,end+post.length+64))))){
      matched=last;
      if(++contexts>1)return null
     }

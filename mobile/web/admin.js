@@ -182,7 +182,21 @@ function pairRow(item) {
 
 function deviceRow(item) {
   const row = node('div', 'device line');
-  row.append(deviceLabel(item), button('撤销','revoke right', () => {
+  row.append(deviceLabel(item));
+  const ink=state.ink;
+  if (item.saved && item.phone && ink && (ink.available || ink.selected===item.id)) {
+    const active=ink.selected===item.id;
+    const switcher=button('划线和想法','inkSwitch',()=>{
+      const takingOver=ink.selected&&!active?'原先获准的浏览器将恢复只读。':'';
+      ask(active?'关闭划线和想法？':'为「'+item.name+'」开启划线和想法？',
+        active?'这个浏览器将恢复只读。已经保存的划线和想法会保留。':
+        '仅限已开放的文章。这个浏览器能查看已有想法、划线和补写，也能取消电脑和知见录的纯划线。'+takingOver,
+        active?'恢复只读':'确认开启',()=>act('ink',{id:item.id,enabled:!active,fence:ink.fence}));
+    });
+    switcher.setAttribute('aria-pressed',String(active));
+    row.append(switcher);
+  }
+  row.append(button('撤销','revoke right', () => {
     ask('撤销浏览器配对？', '「' + item.name + '」将失去阅读权限，再次访问需重新配对。', '确认撤销',
       () => act('revoke', {id:item.id}));
   }));
@@ -194,7 +208,7 @@ function syncRows(parent, entries, create) {
   const existing = new Map(Array.from(parent.children, n => [n.dataset.id,n]));
   for (const item of entries) {
     let row = existing.get(item.id);
-    const badge = String(!!item.saved) + String(!!item.passkey);
+    const badge = String(!!item.saved) + String(!!item.passkey) + (item.saved ? state.ink?.fence||'' : '');
     if (row && row.dataset.badge !== badge) {
       row.remove();
       row = null;
@@ -520,6 +534,7 @@ async function refresh(action = '', body = {}) {
 }
 
 const messages = {
+  ink:'划线和想法权限已更新',
   publish:'书架已发布', withdraw:'已从书架撤回', approve:'已批准配对',
   deny:'已拒绝请求', revoke:'已撤销配对', access:'移动访问设置已更新',
   'phone-close':'手机入口已关闭，已清除手机配对'

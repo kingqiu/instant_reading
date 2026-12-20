@@ -8,7 +8,7 @@ import unicodedata
 
 from vault_source import (Vault, SourceIssue, TYPES, MAX_VISITS, parts, public_name, anchor,
                           hidden, nested_vault, opened, fingerprint, verify_regular)
-from shelf_text import SECRETS,markdown_body
+from shelf_text import SECRETS,markdown_body,NOTE,DENIED_HTML
 
 TEXT = ('md', 'html')
 LANG = re.compile(r'^(?P<base>.+?)[._-](?P<lang>zh(?:[-_.](?:cn|hans))?|cn|en|中文(?:版)?|中译稿?)'
@@ -18,11 +18,6 @@ AUX = re.compile(r'(?:^|[._ -])(?:enriched|index|transcript|translation|summary|
                  r'|索引|听写稿|解读|增强|个人笔记|批注|摘要', re.I)
 ASSET = re.compile(r'(?:images?|imgs?|assets|illustrations|figures?|图片|配图|插图)'
                    r'(?:[._-](?:zh(?:[._-](?:cn|hans))?|cn|en))?$',re.I)
-NOTE = re.compile(r'''(?im)^(?:type\s*:\s*["']?reading-note\b|source_vault_path\s*:|###\s+ann_\w+)''')
-DENIED_HTML = re.compile(r'''(?is)<meta\b(?=[^>]*\bname\s*=\s*["']?(?:private|sensitive|draft)\b)'''
-                         r'''(?=[^>]*\bcontent\s*=\s*["']?(?:true|yes|1)\b)|<meta\b'''
-                         r'''(?=[^>]*\bname\s*=\s*["']?(?:publish|mobile|share)\b)'''
-                         r'''(?=[^>]*\bcontent\s*=\s*["']?(?:false|no|0)\b)''')
 HAN = re.compile(r'[\u3400-\u9fff]')
 EN = re.compile(r'[a-zA-Z]{2,}')
 DIGEST = re.compile('[a-f0-9]{64}')

@@ -9,7 +9,7 @@ import time
 from mobile_store import hex_id
 from reader_service import fold, summary
 from shelf_raster import Rasterizer
-from shelf_snapshot import check_limits, edition, page_id
+from shelf_snapshot import check_limits, check_path, edition, page_id
 from star_source import StarVault, TEXT, chinese, illustration, nfc, paragraph_match, sha, work
 from transport import MAX_MESSAGE, encode, require
 from vault_source import SourceIssue, anchor, key
@@ -122,13 +122,14 @@ class Export:
         self.related={}
 
     def material(self,path,spec=None):
+        check_path(path)
         if self.stop():
             raise SourceIssue('cancelled')
         if path in self.cache:
             return self.cache[path]
         spec=spec or self.vault.spec(path)
         old=self.table['rows'].get(path)
-        if old and old['spec']==spec:
+        if old and old['spec']==spec and (old.get('screened') or spec['kind'] not in TEXT):
             # A missing or partially written blob never counts as ready.
             try:
                 for digest in old['copies']:
@@ -136,7 +137,7 @@ class Export:
                 row=dict(old)
             except (OSError,SourceIssue):
                 old=None
-        if not old or old['spec']!=spec:
+        if not old or old['spec']!=spec or (not old.get('screened') and spec['kind'] in TEXT):
             original=self.originals.pop(path,None)
             if original and original[0]==spec['stamp']:
                 raw=original[1]
@@ -333,6 +334,7 @@ class Export:
 
 class StarPublication:
     def __init__(self,table,copies):
+        self.vault=table.get('vault')
         self.rows=table['rows']
         self.copies=copies
         self.books=[]

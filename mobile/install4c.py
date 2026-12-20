@@ -23,12 +23,13 @@ from transport import BASE
 MODULES = ("catalog", "leaflet", "private_link", "qr_image", "reader_service", "rehearsal",
            "transport", "resident", "trusted_reader", "mobile_store", "passkeys", "service4c", "install4c",
            "vault_source", "shelf_snapshot", "shelf_text", "shelf_raster", "folders",
-           "star_source", "star_publication", "star_shelf", "star_wire", "star_desk")
+           "star_source", "star_publication", "star_shelf", "star_wire", "star_desk",
+           "mobile_ink", "ink_text")
 FILES = (["mobile/" + m + ".py" for m in MODULES] +
          [f"mobile/web/{role}.{suffix}" for role in ("admin", "reader", "stars", "desk")
           for suffix in ("html", "css", "js")] +
          ["mobile/runtime-wheels.json","mobile/web/folders.html","mobile/web/folders.css",
-          "mobile/web/folders.js","web/lake.svg"])
+          "mobile/web/folders.js","mobile/web/ink.js","web/lake.svg"])
 OPEN = "打开轻阅4C.command"
 DESK = "打开电脑星标.command"
 STOP = "停止轻阅4C.command"
@@ -274,17 +275,18 @@ def quick_setup(root):
         if ("error" in choice or not choice["library"].isprintable() or
                 not choice["name"].isprintable()):
             return False
-        label="重新允许" if choice["replace"] else "允许连接"
-        message=f'允许「{choice["name"]}」同步「{choice["library"]}」的星标吗？\n\n'
         if choice["replace"]:
-            message+="已有连接。仅在上次连接未完成时重新允许，成功后旧连接会失效。\n\n"
+            print("已保留原有电脑连接。可在管理页「已配对」中为手机开启「划线和想法」。")
+            return False
+        label="允许连接"
+        message=f'允许「{choice["name"]}」同步「{choice["library"]}」的星标吗？\n\n'
         message+="在另一台 Mac 点「我的星标 → 连接移动书架」即可。新星标会加入手机，旧星标由你选择导入。"
         result=subprocess.run(["/usr/bin/osascript","-e",CONFIRM_MAC,"--",message,label],
                               capture_output=True,text=True,check=False)
         if result.returncode or result.stdout.strip()=="打开管理页":
             return False
         if result.stdout.strip()!=label:
-            print("已安装轻阅 4C R7.1，保留原有设置。")
+            print("已安装轻阅 4C R8，保留原有设置。")
             return True
         reply=request(root,"pair-allow",id=choice["id"],vault=choice["vault"],replace=choice["replace"])
         if reply.get("allowed") is not True:
@@ -303,7 +305,7 @@ def open_admin(root):
     if not (re.fullmatch(r"http://qy-admin-[a-f0-9]{16}\.localhost:\d{1,5}", item["url"])
             and re.fullmatch("[0-9A-F]{12}", item["code"])):
         raise ValueError("unexpected local response")
-    print("\n轻阅 4C R7.1  ·  已在后台运行\n\n本机管理页   ", item["url"])
+    print("\n轻阅 4C R8  ·  已在后台运行\n\n本机管理页   ", item["url"])
     print("一次性管理码 ", item["code"], " （10 分钟内有效）\n")
     print("首次配对后，手机直接打开保存的固定网址。关闭终端不影响阅读。")
     print("连接电脑后，本机双击「打开电脑星标」即可直接点星。")

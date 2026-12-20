@@ -19,6 +19,11 @@ PRIVATE = re.compile(r"(?im)^\s*(?:private|sensitive|draft|私密|草稿)\s*:\s*
 SECRETS = re.compile(r'(?i)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|'
                      r'\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}|tskey-\S{12,}|sk-[\w-]{24,})'
                      r'|(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|密码)\s*[:=]\s*\S{6,}')
+NOTE = re.compile(r'''(?im)^[ \t]*(?:type\s*:\s*["']?reading-note\b|source_vault_path\s*:|###\s+ann_\w+)''')
+DENIED_HTML = re.compile(r'''(?is)<meta\b(?=[^>]*\bname\s*=\s*["']?(?:private|sensitive|draft)\b)'''
+                         r'''(?=[^>]*\bcontent\s*=\s*["']?(?:true|yes|1)\b)|<meta\b'''
+                         r'''(?=[^>]*\bname\s*=\s*["']?(?:publish|mobile|share)\b)'''
+                         r'''(?=[^>]*\bcontent\s*=\s*["']?(?:false|no|0)\b)''')
 WIKI = re.compile(r'(!?)\[\[([^\[\]\n]{1,1024})\]\]')
 LINK = re.compile(r'(!?)\[([^\[\]\n]{0,1024})\]\(\s*(<[^>\n]+>|(?:[^()\n]|\([^()\n]*\)){1,3500})\s*\)')
 HIDDEN = re.compile(r'(?:display:none|visibility:hidden|opacity:0(?:;|$))', re.I)
@@ -176,7 +181,7 @@ def extract(path, kind, raw):
         raise SourceIssue('format') from None
     if '\0' in text:
         raise SourceIssue('format')
-    if SECRETS.search(text):
+    if SECRETS.search(text) or NOTE.search(text) or (kind=='html' and DENIED_HTML.search(text)):
         raise SourceIssue('private')
     reader=Plain(path)
     try:

@@ -70,13 +70,17 @@ def check_state(data):
     def ensure(condition):
         if not condition:
             raise ValueError("invalid 4C state")
-    ensure(type(data) is dict and data.keys() - {"publication","starTable","starPoints"} == {
+    ensure(type(data) is dict and data.keys() - {"publication","starTable","starPoints","writer"} == {
         "format", "enabled", "binding", "records", "shelf", "counter", "progress"})
     ensure(data["format"] == 1 and type(data["enabled"]) is bool)
     ensure(data["binding"] is None or (data["enabled"] and hex_id(data["binding"], 64)))
     records = data["records"]
     ensure(type(records) is dict and len(records) <= MAX_BROWSERS)
     ensure(not records or data["binding"])
+    writer=data.get("writer")
+    if writer is not None:
+        ensure(type(writer) is dict and writer.keys()=={"id","vault","epoch"} and
+               writer["id"] in records and hex_id(writer["vault"],32) and hex_id(writer["epoch"],32))
     for uid, row in records.items():
         ensure(hex_id(uid, 24) and type(row) is dict and row.keys() == {
             "name", "digest", "seen", "created", "key", "verified", "locked"})
@@ -242,7 +246,7 @@ class Broker:
             self.grant = self.keys = None
             self.approvals.clear()
             if forget:
-                updates = dict(binding=None, records={})
+                updates = dict(binding=None, records={},writer=None)
                 if enabled is not None:
                     updates["enabled"] = enabled
                 self.store.commit(**updates)
@@ -261,7 +265,9 @@ class Broker:
             was_pending = self.approvals.pop(uid, None)
             records = self.store.data["records"]
             if uid in records:
-                self.store.commit(records={k:r for k,r in records.items() if k != uid})
+                writer=self.store.data.get("writer")
+                self.store.commit(records={k:r for k,r in records.items() if k != uid},
+                                  writer=None if writer and writer["id"]==uid else writer)
                 if self.keys:
                     self.keys.clear()
                 return True
@@ -330,6 +336,10 @@ class Broker:
             self.update(found, dict(records[found], digest=hashed(token), seen=now, verified=now, locked=False))
             return dict(id=found, browser=token, name=records[found]["name"])
         require(row and not locked, 401, "unauthorized")
+        if op=="ink-access" and not args:
+            return dict(epoch=self.store.ink.access(uid))
+        if op=="ink":
+            return self.store.ink.phone(uid,args)
         if op == "lock" and not args:
             require(row["key"] and self.keys.supported, 409, "unavailable")
             self.update(uid, dict(row, locked=True))

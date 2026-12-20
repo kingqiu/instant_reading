@@ -5,6 +5,7 @@ import threading
 import time
 
 from mobile_store import Broker, Cabinet
+from mobile_ink import InkShelf
 from folders import Folders
 from star_publication import Combined
 from star_desk import MiniDesk
@@ -25,6 +26,7 @@ class Resident(Rehearsal):
         self.store = Cabinet(root)
         self.folders = Folders(self, registry)
         self.stars = StarShelf(self)
+        self.store.ink = InkShelf(self.store,lambda:(self.stars.table or {}).get('peer'))
         self.desk = MiniDesk(self)
         self.ingress = None
         self.work = self.store.root / "run"
@@ -251,6 +253,10 @@ class Resident(Rehearsal):
                 raise Refusal(409,"unavailable") from None
         with self.lock:
             require(not self.store.failed.is_set(), 503, "storage")
+            if path=="/api/admin/ink":
+                require(self.authorized(token),401,"unauthorized")
+                with self.store.lock:
+                    return self.store.ink.configure(args),None
             if path in ("/api/admin/preview","/api/admin/publish","/api/admin/withdraw"):
                 require(self.authorized(token),401,"unauthorized")
                 require(not self.folders.active and not self.folders.job and not self.stars.active,409,"stale")
@@ -266,4 +272,6 @@ class Resident(Rehearsal):
                 answer["persistent"] = True
                 answer["folders"] = self.folders.state()
                 answer["stars"] = self.stars.state()
+                with self.store.lock:
+                    answer["ink"] = self.store.ink.options()
             return answer, cookie

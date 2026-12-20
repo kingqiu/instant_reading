@@ -69,7 +69,11 @@ def version(index,path):
     try:
         if index.data[0][path]['kind']=='md':return index.store.read(path)['rev']
         stream,_=index.store.open_asset(path)
-        with stream:return hashlib.file_digest(stream,'sha256').hexdigest()
+        with stream:
+            digest=hashlib.sha256()
+            for chunk in iter(lambda:stream.read(128<<10),b''):
+                digest.update(chunk)
+            return digest.hexdigest()
     except (KeyError,StoreError,OSError):return ''
 
 def listing(index,path):

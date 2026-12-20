@@ -184,3 +184,51 @@ footer { border-top:1px solid var(--line); padding-bottom:max(7px,env(safe-area-
 .dialogActions { display:flex; justify-content:space-between; margin:0 -10px -6px }
 #forget { color:var(--rust) }
 @media (max-height:490px) { #pairedTip { display:none } }
+
+/* A line never changes type size, line height or the text copied by the OS. */
+.inkLine {
+  color:inherit; background:none; text-decoration:underline solid #208263 1.3px;
+  text-underline-offset:.22em; text-decoration-skip-ink:none;
+  cursor:pointer; user-select:text; -webkit-user-select:text
+}
+.inkLine.waiting { text-decoration-style:dashed }
+.inkLine.withIdea::after {
+  content:""; position:absolute; width:5px; height:5px; background:var(--acc);
+  border-radius:50%; transform:translate(-3px,1.57em); pointer-events:none
+}
+#underline { min-height:40px; padding-inline:26px; font-size:15px; -webkit-user-select:none; user-select:none }
+#inkFlash {
+  position:fixed; z-index:2; bottom:calc(69px + env(safe-area-inset-bottom));
+  left:50%; transform:translateX(-50%); padding:0 14px;
+  display:flex; align-items:center; gap:10px; min-height:42px; max-width:92vw; width:max-content;
+  color:white; background:#183f35; font-size:14px; border-radius:13px;
+  box-shadow:0 5px 20px #1b392924
+}
+#undoInk { color:#b6efd5; font-weight:600; padding:0 4px }
+#undoInk:hover { color:white; background:transparent }
+#toast:has(+ #inkFlash:not([hidden])) { bottom:calc(122px + env(safe-area-inset-bottom)) }
+#inkSheet {
+  color:var(--ink); width:min(464px,calc(100vw - 24px)); border:0; border-radius:20px;
+  padding:0; max-height:min(78dvh,680px); box-shadow:0 12px 40px #142c2626
+}
+#inkSheet::backdrop { background:#122b2345 }
+.inkHeader,.inkActions { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+.inkHeader { justify-content:space-between; padding:10px 10px 0 22px }
+.inkHeader h2 { font-size:17px; margin:0 }
+#inkClose { font-size:23px; color:var(--muted); font-weight:400; width:44px; height:44px }
+#inkPanel { padding:10px 22px 22px; overflow-wrap:anywhere }
+#inkPanel blockquote {
+  padding:0 0 0 14px; border-left:2px solid #278164; font:17px/1.7 var(--serif);
+  margin:2px 0 20px; white-space:pre-wrap; max-height:22dvh; overflow-y:auto
+}
+.inkActions { justify-content:space-between; margin-top:18px }
+.inkActions button:last-child { margin-left:auto }
+.inkChoice { display:block; text-align:left; font:17px/1.65 var(--serif); width:100%; padding:12px; white-space:pre-wrap; background:var(--faint); margin-bottom:10px }
+.inkIdea,.inkWarning { margin:0 0 14px; white-space:pre-wrap; line-height:1.72 }
+.inkIdea { border-top:1px solid var(--line); padding-top:16px }
+.inkWarning,.inkRemove { color:var(--rust) }
+.inkDanger,.inkDanger:hover:not(:disabled) { background:var(--rust); color:white }
+#inkPanel textarea { display:block; width:100%; font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; color:var(--ink); resize:vertical; border:1px solid var(--line); border-radius:10px; padding:12px }
+@media(max-width:650px) {
+  #inkSheet { margin:auto auto max(10px,env(safe-area-inset-bottom)) }
+}
