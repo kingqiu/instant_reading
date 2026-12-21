@@ -9,7 +9,7 @@ import secrets
 
 from ink_text import Text, MAX_IDEA, shareable, thought
 from mobile_store import atomic_write, private_file, hex_id, DAY, REMEMBER_DAYS
-from star_source import nfc, TEXT
+from star_source import nfc, TEXT, work
 from transport import Refusal, encode, require
 from vault_source import key
 
@@ -17,7 +17,7 @@ LIMIT = 24 << 20
 MAX_MARKS = 1500
 MAX_OUTBOX = 400
 FIELDS = {
-    'list': set(), 'idea': {'mark','seal'}, 'create': {'event','start','end'},
+    'list': set(), 'shelf': {'entry'}, 'idea': {'mark','seal'}, 'create': {'event','start','end'},
     'append': {'event','mark','seal','value'}, 'remove': {'event','mark','seal'},
     'undo': {'event','creation'}, 'dismiss': {'notice'}
 }
@@ -82,6 +82,8 @@ class InkShelf:
         self.books={}
         self.allowed={}
         self.cached=None
+        self.prior_zh={}
+        self.prior_check={}
         if view is None:
             return
         stars=getattr(view,'stars',None)
@@ -93,8 +95,19 @@ class InkShelf:
                 self.allowed.setdefault(self.books[uid],uid)
         if stars and stars.vault:
             self.vault=stars.vault['id']
+            ranks={}
             for path,row in stars.rows.items():
                 register(path,row)
+                if row['id'] in self.books:
+                    ranks[row['id']]=work(path)[1]
+            # Only already-published translations in the very same star group.
+            # A directory entry, title match or English source never qualifies.
+            for main in stars.books:
+                if ranks.get(main['id'])!=2:
+                    continue
+                prior=[e['id'] for e in main.get('editions',[]) if ranks.get(e['id'])==1]
+                if len(prior)==1:
+                    self.prior_zh[main['id']]=prior[0]
         if directory:
             vid=directory.manifest['vault']['id']
             if self.vault and vid!=self.vault:
@@ -108,9 +121,10 @@ class InkShelf:
 
     def options(self):
         self.mount()
-        current=self.store.data.get('writer')
-        return dict(available=bool(self.vault),selected=current['id'] if current else '',
-                    fence=key('ink-setting',self.vault,current))
+        writers=self.store.data["writers"]
+        return dict(available=bool(self.vault),
+                    selected=[uid for uid,w in writers.items() if w["vault"]==self.vault],
+                    fence=key("ink-setting",self.vault,writers))
 
     def configure(self,args):
         require(args.keys()=={'id','enabled','fence'} and type(args['enabled']) is bool and
@@ -118,29 +132,36 @@ class InkShelf:
         state=self.options()
         uid=args['id']
         require(args['fence']==state['fence'] and uid in self.store.data['records'],409,'stale')
+        writers=dict(self.store.data["writers"])
         if args['enabled']:
             require(self.vault and self.store.data['enabled'],409,'stale')
             self.load()
-            if self.access(uid):
+            if uid in state['selected']:
                 return dict(ok=True)
-            setting=dict(id=uid,vault=self.vault,epoch=secrets.token_hex(16))
+            writers[uid]=dict(vault=self.vault,epoch=secrets.token_hex(16))
         else:
-            require(uid==state['selected'],409,'stale')
-            setting=None
-        self.store.commit(writer=setting)
+            require(uid in state["selected"],409,"stale")
+            del writers[uid]
+        self.store.commit(writers=writers)
         return dict(ok=True)
 
     def access(self,uid=None):
         self.mount()
-        writer=self.store.data.get('writer')
-        if not writer or writer['vault']!=self.vault or not self.store.data['enabled']:
-            return ''
-        row=self.store.data['records'].get(writer['id'])
+        data=self.store.data
+        if not data["enabled"] or not self.vault:
+            return ""
         now=self.store.clock()
-        if (not row or (uid is not None and writer['id']!=uid) or row['locked'] or
-            not 0<=now-row['seen']<REMEMBER_DAYS*DAY or row['key'] and now-row['verified']>=30*DAY):
-            return ''
-        return writer['epoch']
+        live={}
+        for browser,writer in data["writers"].items():
+            row=data["records"].get(browser)
+            if (writer["vault"]==self.vault and row and not row["locked"]
+                    and 0<=now-row["seen"]<REMEMBER_DAYS*DAY
+                    and (not row["key"] or now-row["verified"]<30*DAY)):
+                live[browser]=writer["epoch"]
+        if uid is not None:
+            return live.get(uid,"")
+        # Only desktop archive work uses a collective permission stamp.
+        return key("archive-writers",sorted(live.items())) if live else ""
 
     def load(self):
         if self.loaded==self.vault:
@@ -186,6 +207,22 @@ class InkShelf:
     def summary(text,page,**fields):
         return dict(lines=list(visible(text,page)),notice=page['notice'],rev=page['rev'],**fields)
 
+    def marked_prior(self,book):
+        prior=self.prior_zh.get(book)
+        if not prior:
+            return
+        page=self.pages.get(self.books[prior][0])
+        if not page:
+            return
+        # Cache only a yes/no within this immutable publication and page
+        # revision. Every call still requires the requesting browser's epoch.
+        checked=self.prior_check.get(prior)
+        if not checked or checked[0]!=page['rev']:
+            checked=(page['rev'],next(visible(self.text(prior),page),None) is not None)
+            self.prior_check[prior]=checked
+        if checked[1]:
+            return prior
+
     def phone(self,uid,args):
         op=args.get('op')
         require(type(op) is str and op in FIELDS and
@@ -198,8 +235,22 @@ class InkShelf:
         code,body=self.books[book]
         text=self.text(book)
         page=self.pages.get(code,fresh())
-        if op=='list':
-            return self.summary(text,page)
+        if op in ('list','shelf'):
+            if op=='shelf':
+                require(args['entry'] in ('star','resume'))
+            result=self.summary(text,page)
+            prior=self.marked_prior(book)
+            if prior:
+                ref=dict(id=prior,version=self.view.lookup[prior]['version'])
+                point=self.store.data.get('progress') or {}
+                resume_prior=(point.get('id')==prior and point.get('version')==ref['version'])
+                if op=='shelf' and (resume_prior if args['entry']=='resume' else not result['lines']):
+                    # Serve the original rendition and its own positions as
+                    # a unit. Never move old ranges or thoughts to a revision.
+                    old=self.pages[self.books[prior][0]]
+                    return dict(self.summary(self.text(prior),old),selected=ref)
+                result['markedEdition']=ref
+            return result
         page=copy.deepcopy(page)
         if op=='dismiss':
             require(hex_id(args['notice'],32) and page['notice']==args['notice'],409,'changed')
@@ -214,7 +265,8 @@ class InkShelf:
         signature=key('event',body,op,sorted((k,args[k]) for k in FIELDS[op]))
         previous=page['receipts'].get(event)
         if previous:
-            require(previous['op']!='blocked' and previous['signature']==signature,409,'already')
+            require(previous['op']!='blocked' and previous['signature']==signature and
+                    previous.get('owner',uid)==uid,409,'already')
             return self.summary(text,page,mark=previous['mark'],duplicate=previous['op']=='duplicate')
         stamp=int(self.store.clock())
         action=dict(op=op,event=event,time=stamp,body=body,destination=self.destination())
@@ -224,7 +276,7 @@ class InkShelf:
             if match:
                 # A lost reply retried after the original line was removed
                 # must never create a replacement or make it undoable.
-                page['receipts'][event]=dict(signature=signature,mark=match['mark'],time=stamp,op='duplicate')
+                page['receipts'][event]=dict(signature=signature,mark=match['mark'],time=stamp,op='duplicate',owner=uid)
                 self.save(code,page)
                 return self.summary(text,page,mark=match['mark'],duplicate=True)
             target=event
@@ -236,10 +288,11 @@ class InkShelf:
             added=page['receipts'].get(creation)
             if not added:
                 # A lossy connection can deliver undo before create.
-                page['receipts'][creation]=dict(op='blocked',time=stamp)
+                page['receipts'][creation]=dict(op='blocked',time=stamp,owner=uid)
                 action=None
                 target=creation
             else:
+                require(added.get('owner')==uid,409,'changed')
                 require(added['op']=='create' and 0<=stamp-added['time']<=10,409,'elapsed')
                 target=added['mark']
                 current=apply(page).get(target)
@@ -248,7 +301,7 @@ class InkShelf:
                         any(m['mark']==target for m in visible(text,page)),409,'changed')
                 action.update(op='remove',base=current['seal'])
         else:
-            item=self.identify(text,page,args)
+            item=self.identify(text,page,args,body if op=="append" else None)
             target=item['mark']
             action.update(base=apply(page)[target]['seal'])
             if op=='append':
@@ -259,15 +312,32 @@ class InkShelf:
         if action:
             action['mark']=target
             page['queue'].append(action)
-        page['receipts'][event]=dict(signature=signature,mark=target,time=stamp,op=op)
+        receipt=dict(signature=signature,mark=target,time=stamp,op=op,owner=uid)
+        if op=='append':
+            receipt.update(parent=item['seal'],body=body)
+        page['receipts'][event]=receipt
         self.save(code,page)
         return self.summary(text,page,mark=target,duplicate=False)
 
     @staticmethod
-    def identify(text,page,args):
+    def identify(text,page,args,append_body=None):
         require(hex_id(args['mark'],32) and hex_id(args['seal'],32))
         item=next((m for m in visible(text,page) if m['mark']==args['mark']),None)
-        require(item and item['seal']==args['seal'],409,'changed')
+        require(item,409,"changed")
+        # Two composers may have started on the same seal. Rebase only over
+        # an uninterrupted chain of acknowledged appends on that exact line.
+        # A removal, external edit, edition change or ambiguous anchor stops it.
+        latest=item["seal"]
+        if append_body:
+            seen=set()
+            while latest!=args["seal"] and latest not in seen:
+                seen.add(latest)
+                receipt=page["receipts"].get(latest,{})
+                if (receipt.get("op")!="append" or receipt.get("body")!=append_body or
+                        receipt.get("mark")!=args["mark"] or "review" in receipt):
+                    break
+                latest=receipt.get("parent")
+        require(latest==args["seal"],409,"changed")
         return item
 
     def destination(self):

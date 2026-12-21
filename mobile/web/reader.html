@@ -49,7 +49,7 @@
       <div id="pairedTip" hidden>
         <strong>已记住这台手机</strong>
         <button id="dismissTip" aria-label="关闭提示">×</button>
-        <p>把此页加入 Safari 书签或主屏幕，下次直接打开。</p>
+        <p>把此页加入当前浏览器的书签，下次直接打开。</p>
         <button id="addKey" hidden>设置通行密钥</button>
       </div>
       <div class="filters">
@@ -139,7 +139,7 @@
   </dialog>
   <dialog id="trustSheet" aria-labelledby="trustTitle">
     <h2 id="trustTitle">这台设备已配对</h2>
-    <p>请保持 Tailscale 连接。将此页加入书签，或用 Safari 的「分享」添加到主屏幕。</p>
+    <p>请保持 Tailscale 连接。用已配对的浏览器打开书签。换浏览器需单独配对。</p>
     <p id="keyNote"></p>
     <button id="registerKey" class="primary" hidden>设置通行密钥</button>
     <button id="lockNow" class="primary" hidden>锁定书架</button>

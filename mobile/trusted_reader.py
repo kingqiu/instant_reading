@@ -1,6 +1,7 @@
 """Short reading sessions for 4C. Runs inside the same no-files/no-dial sandbox as 4B."""
 import secrets
 import base64
+import time
 
 from reader_service import Reader, digest
 from transport import MAX_MESSAGE, Cookies, Refusal, receive_packet, require, send_packet
@@ -12,6 +13,7 @@ class TrustedReader(Reader):
     def __init__(self, broker):
         super().__init__()
         self.broker = broker
+        self.actor = None
         self.broker.settimeout(6)
         self.passkeys = False
         self.directory = False
@@ -22,6 +24,8 @@ class TrustedReader(Reader):
         # Always serialized under self.lock. A broken IPC channel must not leave
         # an old revision, a stale reply or cached authorization usable.
         try:
+            if self.actor is not None and ("fetch" in request or "point" in request):
+                request["actor"]=self.actor
             send_packet(self.broker, request)
             reply = receive_packet(self.broker, MAX_MESSAGE if "fetch" in request or
                                    request.get("action")=="ink" else 16384)
@@ -57,8 +61,7 @@ class TrustedReader(Reader):
                     self.books = {b["id"]:b for b in data["books"]}
                     self.index, self.media_files = {}, {}
                     self.revision = data["revision"]
-                    if not self.progress:
-                        self.progress = data.get("progress")
+                    self.progress = data.get("progress")
                     if self.progress and (self.books.get(self.progress["id"]) or
                             self.aliases.get(self.progress["id"],{})).get("version") != self.progress["version"]:
                         self.progress = None
@@ -82,7 +85,7 @@ class TrustedReader(Reader):
         for old in existing[:-3]:
             del self.devices[old]
         self.devices[key] = dict(id=profile["id"], name=profile["name"], phone=True,
-                                 state="ready", active=now, created=now, proof=digest(proof),
+                                 state="ready", grant=link["grant"], active=now, created=now, proof=digest(proof),
                                  passkey=profile.get("passkey", False), fresh=fresh)
         return key, token
 
@@ -109,6 +112,8 @@ class TrustedReader(Reader):
             result["continuity"] = self.continuity(link,d)
             result["remembered"] = True
             if self.directory:
+                result["serverTime"]=int(time.time()*1000)
+                result["readingRev"]=self.counter
                 epoch=self.rpc(grant=link["grant"],action="ink-access",proof=claim["browser"] if first else proof,
                                args={})["epoch"]
                 if epoch:
@@ -163,12 +168,13 @@ class TrustedReader(Reader):
             key=self.session_key(token,link)
             self.require_access(key)
             revision=self.revision
-            data=self.rpc(fetch="media",key=path,revision=revision)
+            actor={"actor":[link["grant"],self.devices[key]["id"],proof]} if link else {}
+            data=self.rpc(fetch="media",key=path,revision=revision,**actor)
             def valid():
                 with self.lock:
                     self.expire()
                     return (self.enabled and self.revision==revision and
-                            (link is None or link is self.phone) and
+                            (link is None or self.authorized_link(link)) and
                             self.devices.get(key,{}).get("state")=="ready")
             return "image/jpeg",base64.b64decode(data["image"],validate=True),valid
 
@@ -212,16 +218,75 @@ class TrustedReader(Reader):
                 if op == "register-finish":
                     d["passkey"] = True
                 return result, None
-            if path=="/api/ink":
+            with_ink = path == "/api/book" and "inkEpoch" in args
+            if path=="/api/ink" or with_ink:
                 self.require_access(key)
-                require(self.directory and link is self.phone and d and d.get("proof")==digest(proof)
+                require(self.directory and self.authorized_link(link) and d and d.get("proof")==digest(proof)
                         and args.get("continuity")==self.continuity(link,d),403,"ink-denied")
-                require("revision" not in args)
+            if path=="/api/ink":
+                require("revision" not in args and args.get("op")!="shelf")
                 request={k:v for k,v in args.items() if k!="continuity"}
                 return self.rpc(grant=link["grant"],action="ink",proof=proof,
                                 args=dict(request,revision=self.revision)),None
+            if path=="/api/progress" and "movement" in args:
+                self.require_access(key)
+                require(self.directory and args.keys()=={"id","version","position","rev","movement","continuity"}
+                        and args["continuity"]==self.continuity(link,d),403,"changed")
+                book=self.resolve(args)
+                position=args["position"]
+                require(type(position) is int and 0<=position<book["count"])
+                point=dict(id=book["id"],version=book["version"],position=position,rev=self.counter+1)
+                result=self.rpc(point=point,seen=args["rev"],movement=args["movement"],
+                                revision=self.revision,actor=[link["grant"],d["id"],proof])
+                self.counter,self.progress=result["counter"],result["progress"]
+                d["active"]=self.clock()
+                return dict(revision=self.revision,progress=self.progress,readingRev=self.counter,
+                            accepted=result["accepted"]),None
+            ink_epoch = None
+            entry = None
+            if with_ink:
+                ink_epoch = args["inkEpoch"]
+                require(type(ink_epoch) is str and len(ink_epoch)==32)
+                if "inkEntry" in args:
+                    entry=args["inkEntry"]
+                    require(entry in ("star","resume"))
+                args = {k:v for k,v in args.items() if k not in ("inkEpoch","inkEntry")}
             if path in ("/api/book","/api/progress") and "continuity" in args:
                 self.require_access(key)
                 require(args["continuity"]==self.continuity(link,d),403,"changed")
                 args={k:v for k,v in args.items() if k!="continuity"}
-            return super().post(path, args, token, link=link)
+            # No proof survives this request. The reader lock covers both the
+            # RPC and the cleanup, including exception paths.
+            self.require_access(key)
+            self.actor=[link["grant"],d["id"],proof]
+            try:
+                # Resolve both the requested and the selected edition in this
+                # publication. Only the controller can choose a different ID.
+                underlines=None
+                requested=None
+                if ink_epoch:
+                    require(args.keys()=={"id","version"},404,"missing")
+                    requested=self.resolve(args)
+                if requested and requested["kind"] in ("md","html"):
+                    try:
+                        lookup=dict(op="list",**args,epoch=ink_epoch,revision=self.revision)
+                        if entry:
+                            lookup.update(op="shelf",entry=entry)
+                        underlines=self.rpc(grant=link["grant"],action="ink",proof=proof,args=lookup)
+                        selected=underlines.pop("selected",None)
+                        if selected:
+                            require(entry and selected in requested.get("editions",[]),404,"missing")
+                            args=selected
+                    except Refusal as exc:
+                        # A reader can lose comment permission while opening a
+                        # book. Keep the independently authorized text readable.
+                        if exc.payload["error"] not in ("ink-denied","ink-storage"):
+                            raise
+                result,cookie=super().post(path,args,token,link=link)
+                if underlines is not None:
+                    result["underlines"]=underlines
+                if self.directory:
+                    result["readingRev"]=self.counter
+                return result,cookie
+            finally:
+                self.actor=None

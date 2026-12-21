@@ -160,7 +160,7 @@ class ComputerLink:
     def running(self):
         active=self.app.phone and self.app.phone.active
         return (self.app.enabled and not self.app.stop.is_set() and not self.app.store.failed.is_set()
-                and active and active.get('ready') and self.app.store.data.get('binding')
+                and active and active.get('ready') and self.app.store.data.get('bindings')
                 and time.monotonic()<self.app.phone.next_check+12)
 
     def prune(self):
@@ -237,7 +237,7 @@ class ComputerLink:
             require(self.running(),403,'offline')
             current=self.app.phone.active
             require(host==current['link']['host'] and destination in current['link']['destinations']
-                    and source not in current['link']['sources'],403,'unknown')
+                    and source not in current.get('sources',current['link']['sources']),403,'unknown')
             if kind=='probe':
                 expected=payload['pin']
             else:
@@ -417,7 +417,7 @@ class Incoming(socketserver.BaseRequestHandler):
                     not 0<int(sport)<=65535 or port!=str(self.server.server_address[1])):
                 return
             current=link.app.phone.active
-            if source==destination or (current and str(source) in current['link']['sources']):
+            if source==destination or (current and str(source) in current.get('sources',current['link']['sources'])):
                 port=self.server.phone
                 first=f'PROXY {kind} {src} {dst} {sport} {port}\r\n'.encode('ascii')
                 return self.forward(first,port)

@@ -187,7 +187,8 @@ footer { border-top:1px solid var(--line); padding-bottom:max(7px,env(safe-area-
 
 /* A line never changes type size, line height or the text copied by the OS. */
 .inkLine {
-  color:inherit; background:none; text-decoration:underline solid #208263 1.3px;
+  color:inherit; background:none; text-decoration:underline;
+  text-decoration-color:#208263; text-decoration-thickness:1.3px;
   text-underline-offset:.22em; text-decoration-skip-ink:none;
   cursor:pointer; user-select:text; -webkit-user-select:text
 }

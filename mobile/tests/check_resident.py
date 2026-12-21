@@ -126,7 +126,7 @@ def check_key(page, admin):
 def run(pw, root, folder, desktop, link, kind, actual):
     name = kind + ("-private" if actual else "")
     issues = set()
-    with patch("resident.PrivateLink",link):
+    with patch("device_access.PrivateLink",link):
         with Resident(root) as app:
             app.phone = link(app.phone.target)
             admin = manager(app,desktop,issues)
@@ -215,7 +215,7 @@ def run(pw, root, folder, desktop, link, kind, actual):
             admin.context.close()
         with Resident(root) as app:
             app.reconnect()
-            require(app.phone.active is None and app.store.data["binding"] is None, "已关闭入口被自动恢复")
+            require(app.phone.active is None and app.store.data["bindings"] == [], "已关闭入口被自动恢复")
     require(not issues, "、".join(issues))
     report("撤销后刷新无法恢复，手动关闭入口后重启保持关闭，全程没有跨站资源和脚本异常")
 

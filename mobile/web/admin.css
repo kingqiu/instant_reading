@@ -174,3 +174,25 @@ dialog::backdrop { background:#14281f66 }
   #summary,#reviewHint { flex:1 0 100% }
   #review footer,#review header,#pages { padding:12px 16px }
 }
+
+/* Device identity and per-browser permissions stay separate. */
+#phoneAdd { color:var(--green); background:var(--tint); font-size:13px; padding:5px 10px }
+#phoneAdd:hover { background:#d1e8db }
+#addChoices { border-bottom:1px solid var(--line); padding-bottom:8px; margin-bottom:12px }
+#addRefresh { padding:6px 0 }
+.addCandidate { padding:10px 12px; display:block; width:100%; text-align:left; margin:8px 0;
+  background:white; border:1px solid #cbdfd3; white-space:normal; overflow-wrap:anywhere }
+.addCandidate:disabled { opacity:1; color:var(--sub); background:var(--faint) }
+.addCandidate small { display:block; margin-top:2px }
+.addCandidate:enabled small { color:var(--green) }
+.requestPhone { display:block; color:var(--green); overflow-wrap:anywhere; margin-bottom:4px }
+.grantInk { display:flex; align-items:center; gap:7px; cursor:pointer; font-weight:500 }
+.grantInk input { width:16px; height:16px; margin:0; accent-color:var(--green) }
+.pair small.inkHelp { display:block; white-space:normal; font-size:12px; margin:5px 0 12px }
+.phoneGroup { border-top:1px solid var(--line); padding:12px 0 6px; margin-top:8px }
+.phoneHeading bdi { overflow-wrap:anywhere; font-weight:600 }
+.phoneHeading small { white-space:nowrap }
+.phoneHeading .online { color:var(--green) }
+.removePhone { color:var(--rust); font-size:12px; padding:5px 0 }
+#phonePanel #phoneClose { font-size:12px; color:var(--sub); border:0; background:transparent; padding:5px }
+#phonePanel #phoneClose:hover { color:var(--rust); background:#fff3ee }

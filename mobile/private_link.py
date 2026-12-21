@@ -65,6 +65,8 @@ class Device:
     ips: tuple
     owner: int
     node: str
+    online: bool = field(default=True, compare=False)
+    platform: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)
@@ -122,10 +124,12 @@ def device_name(peer, domain):
             return host[:64]
     if peer["OS"].lower() in ("macos","darwin"):
         return "Mac 电脑"
+    if peer["OS"].lower() == "android":
+        return "Android 设备"
     return "iPadOS 设备" if peer["OS"].lower() == "ipados" else "iOS 设备"
 
 
-def inspect_status(status, *, paired_node=None, paired_binding=None):
+def inspect_status(status, *, paired_node=None, paired_binding=None, include_offline=False):
     me = status.get("Self") or {}
     owner = me.get("UserID")
     if not (status.get("BackendState") == "Running" and me.get("Online") and
@@ -138,17 +142,23 @@ def inspect_status(status, *, paired_node=None, paired_binding=None):
         raise NotReady("https")
     eligible = []
     local = Network(domain, me["ID"], addresses(me), ())
-    for dev in (status.get("Peer") or {}).values():
+    peers = tuple((status.get("Peer") or {}).values())
+    # Never admit an ambiguous source, even if the other node isn't a phone.
+    from collections import Counter
+    counts = Counter(ip for peer in (me, *peers) for ip in addresses(peer))
+    for dev in peers:
         if (dev.get("UserID") != owner or not dev.get("ID") or dev.get("ID") == me["ID"]
-                or dev.get("OS", "").lower() not in {"ios", "ipados"}
+                or dev.get("OS", "").lower() not in {"ios", "ipados", "android"}
+                or any(counts[ip] != 1 for ip in addresses(dev))
                 or dev.get("Tags") or dev.get("ShareeNode") or dev.get("Expired")
                 or dev.get("MachineAuthorized") is False or not addresses(dev)):
             continue
         # Include both nodes and current addresses so a stale UI cannot open a replacement.
         identification = [me["ID"], dev["ID"], owner, domain, addresses(dev)]
         uid = hashlib.sha256(json.dumps(identification).encode()).hexdigest()[:24]
-        device = Device(uid, device_name(dev, domain), addresses(dev), owner, dev["ID"])
-        if (dev.get("Online") or device.node == paired_node
+        device = Device(uid, device_name(dev, domain), addresses(dev), owner, dev["ID"],
+                        dev.get("Online") is True, dev["OS"].lower())
+        if (include_offline or device.online or device.node == paired_node
                 or (paired_binding and local.binding(device) == paired_binding)):
             eligible.append(device)
     return Network(domain, local.controller, local.local, tuple(eligible))
@@ -343,6 +353,24 @@ class PrivateLink:
         self.reason = ""
         self.app_qr = None
 
+    def candidates(self, pins):
+        net = inspect_status(read_json("status","--json"), include_offline=True)
+        if self.active:
+            expected = self.active["network"]
+            if (net.domain,net.controller,net.local)!=(expected.domain,expected.controller,expected.local):
+                raise NotReady("changed")
+        return dict(phase="add", domain=net.domain,
+                    devices=[dict(id=d.uid, name=net.display_name(d), online=d.online,
+                                  platform=d.platform, added=net.binding(d) in pins) for d in net.devices])
+
+    def additional(self, uid, domain):
+        net = inspect_status(read_json("status","--json"))
+        if net.domain!=domain:
+            raise NotReady("changed")
+        device = net.choose(uid)
+        verify_device(device)
+        return net,device
+
     def inspect(self):
         if self.active:
             return self.state()
@@ -385,16 +413,57 @@ class PrivateLink:
         return self._open(net, device)
 
     def restore(self, binding):
-        """Re-discover only the pair verified and explicitly enabled on this Mac."""
+        """Any one still verified phone may bootstrap the shared route."""
         if self.active or self.process:
             raise NotReady("occupied")
-        # The phone may be asleep at Mac login. Its saved identity and every
-        # address must still validate before the existing route can be restored.
-        net = inspect_status(read_json("status", "--json"), paired_binding=binding)
-        matches = [d for d in net.devices if net.binding(d) == binding]
-        if len(matches) != 1:
-            raise NotReady("waiting")
-        return self._open(net, matches[0])
+        pins = {binding} if isinstance(binding, str) else set(binding)
+        net = inspect_status(read_json("status", "--json"), include_offline=True)
+        for device in sorted(net.devices, key=lambda d: not d.online):
+            if net.binding(device) in pins:
+                try:
+                    verify_device(device)
+                except NotReady:
+                    continue
+                return self._open(net, device)
+        raise NotReady("waiting")
+
+    def verified(self, current, pins):
+        """Check the one route, then renew each node independently.
+
+        Run outside the controller lock. Never let a late check add a peer.
+        A phone sleeping or being renamed does not alter its stable identity.
+        """
+        if self.process is None or self.process.poll() is not None:
+            raise NotReady("lost")
+        net = inspect_status(read_json("status", "--json"), include_offline=True)
+        expected = current["network"]
+        if ((net.domain, net.controller, net.local) !=
+                (expected.domain, expected.controller, expected.local)):
+            raise NotReady("changed")
+        session = check_routes(read_json("serve", "status", "--json"), self.target, net.domain)
+        if not session or session != current.get("session"):
+            raise NotReady("lost")
+        selected = {}
+        for device in net.devices:
+            pin = net.binding(device)
+            if pin in pins:
+                if pin in selected:
+                    raise NotReady("changed")
+                selected[pin] = device
+        def checked(pair):
+            pin, device = pair
+            try:
+                verify_device(device)
+            except (NotReady, OSError, ValueError, TypeError, AttributeError):
+                return None
+            return pin, device
+        if len(selected) > 1:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                devices = dict(pair for pair in pool.map(checked, selected.items()) if pair)
+        else:
+            devices = dict(pair for pair in map(checked, selected.items()) if pair)
+        return net, devices
 
     def _open(self, net, device):
         if self.target in (8810, 17839, PORT) or not 1024 <= self.target <= 65535:
@@ -448,6 +517,7 @@ class PrivateLink:
             if session is None or session != current.get("session"):
                 return False
             current["display"] = now.display_name(latest)
+            current["device"] = latest
             return True
         except (NotReady, ValueError, TypeError, AttributeError):
             return False

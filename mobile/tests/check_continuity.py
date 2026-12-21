@@ -27,7 +27,7 @@ def main():
         server, cert = stack.enter_context(private.temporary_tls(host,0,False,bridge=True))
         def link(target):
             return Fixture(target,host,server,False,cert)
-        stack.enter_context(patch("resident.PrivateLink", link))
+        stack.enter_context(patch("device_access.PrivateLink", link))
         root = folder / "service"
         with Resident(root) as first:
             first.phone = link(first.phone.target)

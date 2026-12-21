@@ -204,7 +204,7 @@ class PhoneInks(unittest.TestCase):
         self.assertEqual(len(r.ink()['lines']),5)
         self.assertEqual(fingerprint(r.v),r.starting)
 
-    def test_opt_in_bound_to_browser_reassignment_and_repair(self):
+    def test_opt_in_independent_browser_permissions_and_repair(self):
         r=self.r
         r.prepare(authorize=False)
         args=r.args
@@ -229,11 +229,15 @@ class PhoneInks(unittest.TestCase):
         self.assertNotIn('仅给获准的浏览器',str(second.post('book',**identity(args))))
         second.post('ink',403,**dict(previous,op='list',continuity=st['continuity']))
         r.grant(device=ident)
-        r.ink(status=403)
+        self.assertEqual(len(r.ink()['lines']),1)
+        self.assertCountEqual(r.state()['ink']['selected'], [first,ident])
         new=second.post('status')
         self.assertEqual(len(second.post('ink',**dict(previous,op='list',epoch=new['ink'],
             continuity=new['continuity']))['lines']),1)
         r.admin.admin('revoke',id=ident)
+        self.assertEqual(r.state()['ink']['selected'],[first])
+        self.assertEqual(len(r.ink()['lines']),1)
+        r.grant(False,first)
         self.assertFalse(r.state()['ink']['selected'])
         r.grant(device=first)
         r.ink(status=403)

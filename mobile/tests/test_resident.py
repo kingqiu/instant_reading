@@ -71,7 +71,7 @@ class Mobile:
         return self.request("/api/" + action, args, status)
 
 
-class ResidentTest(unittest.TestCase):
+class ResidentFixture:
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name).resolve()
@@ -143,6 +143,8 @@ class ResidentTest(unittest.TestCase):
         self.assertTrue(self.mobile.jar[REMEMBER] not in str(resp))
         return entry["id"]
 
+
+class ResidentTest(ResidentFixture, unittest.TestCase):
     def test_empty_default_publish_restart_progress_and_revoke(self):
         self.assertEqual(self.app.grants, {})
         self.assertEqual(self.cli.opened, 0)
@@ -245,14 +247,14 @@ class ResidentTest(unittest.TestCase):
         self.assertEqual(view["devices"][0]["name"], "one-iphone")
         self.activate()
         self.enroll()
-        pin = self.app.store.data["binding"]
+        pin = self.app.store.data["bindings"]
         peer["DNSName"] = "renamed-iphone.virtual.ts.net."
         self.app.phone.next_check = 0
         wait(lambda:self.admin.admin("state")["phone"].get("name")=="renamed-iphone")
         self.assertEqual(self.mobile.post("status")["state"], "ready")
         self.restart()
         self.assertEqual(self.admin.admin("state")["phone"]["name"],"renamed-iphone")
-        self.assertEqual(self.app.store.data["binding"],pin)
+        self.assertEqual(self.app.store.data["bindings"],pin)
         self.assertEqual(self.mobile.post("status")["state"], "ready")
         saved = (self.root / "state.json").read_bytes().lower()
         for private in (b"localhost",b"one-iphone",b"renamed-iphone",b"virtual.ts.net"):
@@ -281,7 +283,7 @@ class ResidentTest(unittest.TestCase):
         self.assertEqual(self.cli.opened, 1)
         self.admin.admin("phone-close")
         self.assertEqual(self.app.store.data["records"], {})
-        self.assertIsNone(self.app.store.data["binding"])
+        self.assertEqual(self.app.store.data["bindings"], [])
 
     def test_both_cookies_scope_and_precise_origin(self):
         self.activate()
@@ -313,7 +315,7 @@ class ResidentTest(unittest.TestCase):
         self.restart(activate=False)
         self.assertFalse(self.app.enabled)
         self.assertFalse(self.admin.admin("state")["devices"])
-        self.assertIsNone(self.app.store.data["binding"])
+        self.assertEqual(self.app.store.data["bindings"], [])
         self.admin.admin("access", enabled=True)
         self.activate()
         self.assertNotEqual(self.mobile.post("status")["state"], "ready")

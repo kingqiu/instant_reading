@@ -18,10 +18,10 @@ const gates = {
 };
 if (location.protocol === 'https:') {
   document.querySelector('.eyebrow').textContent = permanent?'手机私网 · 仅限已授权的设备':'手机私网 · 虚拟资料';
-  $('deviceName').placeholder = '例如，我的 iPhone';
+  $('deviceName').placeholder = '例如，OPPO 的 Chrome';
   gates.unpaired = ['配对这台设备', '给手机浏览器起个名字，申请后到 Mac 管理页核对六位数字。'];
   if (permanent) {
-    gates.unpaired[1] = '首次使用请在 Mac 核对六位数字。配对成功后，直接打开这个网址就能阅读。';
+    gates.unpaired[1] = '请在平时阅读的浏览器中打开本页。扫码后若在应用内，请先切换浏览器。首次配对时在 Mac 核对六位数字。';
     gates.expired[1] = '未找到有效的浏览器授权。可使用已设置的通行密钥，或重新申请配对。';
   }
   gates.offline = ['私网连接已中断', '已遮住书架。请保持 Tailscale 连接和 Mac 运行，恢复后会自动核验。'];
@@ -34,6 +34,10 @@ let revision = null, restore = null, book = null, progress = null;
 let continuity = null, writing = null;
 let starShelf=false, directoryTab=false;
 let readingTimer, movedByUser=false, manualPoint=false, savingPoint=null, canScrollUntil=0;
+// Capture order at the gesture. Never re-date an action on retry or when a
+// hidden page wakes up. Only the private reader has a controller clock.
+const pageId=permanent?Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join(''):'';
+let pageSeq=0, readingRev=0, sample=null, gesture=null, sharedReading=false;
 let shelf = [], position = 0, openedRev = 0, conflict = null;
 let listSeq = 0, bookSeq = 0;
 let suspended = document.hidden;
@@ -74,7 +78,7 @@ function closeBook() {
   ink?.close();
   clearTimeout(readingTimer);
   movedByUser=manualPoint=false;
-  savingPoint=writing=null;
+  savingPoint=writing=gesture=null;
   scrolledTo=null;
   canScrollUntil=0;
   ++bookSeq;
@@ -103,10 +107,10 @@ function seal(reason, remember = false) {
   clearTimeout(toastTimer);
   if (!remember) restore = null;
   else if (book) restore = {id:book.id, version:book.version, position, rev:openedRev, revision,
-    continuity, dirty:movedByUser, writing, manual:manualPoint, conflict:conflict?.position};
+    continuity, dirty:movedByUser, gesture, writing, manual:manualPoint, conflict:conflict?.position};
   continuity = null;
   revision = progress = null;
-  if (!remember) directoryTab=false;
+  if (!remember) {directoryTab=false;sample=null;readingRev=0;sharedReading=false}
   starShelf=false;
   $('bookTabs').hidden=true;
   shelf = [];
@@ -133,6 +137,7 @@ async function post(endpoint, body = {}) {
   const scope = session;
   if (suspended || document.hidden) return null;
   if(continuity && (endpoint==='progress'||endpoint==='book'))body={...body,continuity};
+  const sent=performance.now();
   const request = new AbortController();
   const abort = () => request.abort();
   const timeout = setTimeout(abort, 7000);
@@ -145,6 +150,16 @@ async function post(endpoint, body = {}) {
     });
     const data = await response.json();
     if (scope !== session || document.hidden || suspended) return null;
+    if (permanent && response.ok && Number.isSafeInteger(data.readingRev)) {
+      // A shelf refresh can clear view state in the middle of a status
+      // check. Restore the mode before rendering a freshly fetched book.
+      sharedReading=true;
+      readingRev=Math.max(readingRev,data.readingRev);
+      if (endpoint==='status' && Number.isSafeInteger(data.serverTime)) {
+        const now=performance.now();
+        sample={now,wall:Date.now(),remote:data.serverTime,rtt:Math.ceil(now-sent)};
+      }
+    }
     if (endpoint==='ink' && !response.ok && response.status!==401) {
       return {error:response.status>=500||response.status===429?'retry':data.error||'failed'};
     }
@@ -184,11 +199,12 @@ async function check() {
     const identity=data.continuity??null;
     if(continuity!==identity && !$('library').hidden)seal('checking');
     continuity=identity;
+    sharedReading=permanent&&Number.isSafeInteger(data.readingRev);
     if (permanent) {
       $('pairOptions').hidden = false;
       $('registerKey').hidden = $('addKey').hidden = !keyAPI || !data.enroll;
       $('lockNow').hidden = !keyAPI || !data.passkey;
-      $('keyNote').textContent = data.passkey ? '已设置通行密钥。锁定后可用 Face ID 或系统解锁方式继续阅读。'
+      $('keyNote').textContent = data.passkey ? '已设置通行密钥。锁定后可使用这台手机的系统解锁方式继续阅读。'
         : data.enroll && keyAPI ? '可选。设置后，清除浏览器数据也能在这台设备上恢复配对。'
         : '请保留此浏览器的网站数据。清除后可能需要重新配对。';
       if (data.first) $('pairedTip').hidden = false;
@@ -213,6 +229,7 @@ async function check() {
           // but never apply an obsolete position to the replacement text.
           clearTimeout(readingTimer);
           movedByUser=false;
+          gesture=null;
           dismissConflict();
           $('save').disabled=true;
           book.alternate={id:revised.id,version:revised.version,label:'阅读新版'};
@@ -250,7 +267,8 @@ async function check() {
       if (resumePoint && (resumePoint.revision === revision || findBook(resumePoint)?.section ||
           findBook(resumePoint)?.starred)
           && findBook(resumePoint)) {
-        await openBook(resumePoint, resumePoint.position, resumePoint.rev, resumePoint);
+        ink?.authorize(data.ink||'');
+        await openBook(resumePoint,{start:resumePoint.position,originalRev:resumePoint.rev,pending:resumePoint});
       } else restore=null;
       if(scope!==session)return;
     } else if (data.progress) {
@@ -273,6 +291,14 @@ function wake() {
 }
 
 function hide() {
+  // seal() cancels requests in flight. Send the latest real gesture once
+  // more with its original sequence, so a second delivery is harmless.
+  const pendingMovement = (movedByUser && gesture) || writing?.event;
+  if (!suspended && continuity && book && pendingMovement) {
+    fetch('/api/progress',{method:'POST',credentials:'same-origin',cache:'no-store',
+      keepalive:true,redirect:'error',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id:book.id,version:book.version,continuity,...pendingMovement})}).catch(()=>{});
+  }
   suspended = true;
   seal('checking', true);
 }
@@ -407,8 +433,8 @@ function selectRow() {
 
 function showResume() {
   const item = findBook(progress);
-  $('resume').hidden = !item || !belongs(item) || !!$('search').value.trim() ||
-    !!(item.section && $('sectionFilter').value && $('sectionFilter').value!==item.section);
+  $('resume').hidden = !item || (!sharedReading && !belongs(item)) || !!$('search').value.trim() ||
+    !!(!sharedReading && item.section && $('sectionFilter').value && $('sectionFilter').value!==item.section);
   $('savedAt').textContent = item ? same(item,progress)?at(item, progress.position):'有新版' : '';
   $('resumeTitle').textContent = item ? item.title : '';
 }
@@ -443,7 +469,8 @@ function bookRow(item) {
   copy.append(el('small','',metadata(item)));
   if (item.cover) row.append(image(item.cover, ''));
   row.append(copy);
-  row.onclick = () => openBook(item);
+  // A direct search hit must open the version that actually matched.
+  row.onclick = () => openBook(item,{entry:$('search').value.trim()?null:'star'});
   return row;
 }
 
@@ -516,7 +543,14 @@ for(const id of ['favorites','directories'])$(id).onclick=()=>{
 };
 $('resume').onclick = () => {
   const item=findBook(progress);
-  if (item) openBook(item,same(item,progress)?progress.position:undefined);
+  if (!item) return;
+  if (sharedReading && starShelf && !belongs(item)) {
+    directoryTab=!!item.section;
+    $('sectionFilter').value='';
+    list('');
+  }
+  // The detail response can be newer than the last heartbeat.
+  openBook(item,{entry:'resume',start:!sharedReading&&same(item,progress)?progress.position:undefined});
 };
 $('search').oninput = event => {
   clearTimeout(searchTimer);
@@ -554,14 +588,14 @@ function paragraph(block, index, marks) {
     offset = start + size;
   }
   line.append(block.text.slice(offset));
-  line.onclick = () => { if (window.getSelection()?.isCollapsed) {locate(index); rememberReading()} };
+  if (!sharedReading) line.onclick = () => { if (window.getSelection()?.isCollapsed) {locate(index); rememberReading()} };
   return line;
 }
 
 function article() {
   const text = el('article');
   text.append(el('h1','',book.title), el('div','byline',metadata(book) +
-    (book.starred?' · 自动记住阅读位置':' · 点按段落可选择续读位置')));
+    (sharedReading||book.starred?' · 自动记住阅读位置':' · 点按段落可选择续读位置')));
   const inserts=new Map();
   for (const media of book.media) {
     const at=media.after??book.blocks.length;
@@ -590,6 +624,7 @@ function usePageImages() {
 }
 function locate(index, jump = false) {
   if (!book || !Number.isInteger(index) || index < 0 || index >= book.count) return;
+  if(jump)canScrollUntil=0;
   position = index;
   const panel = $('content');
   if (book.kind === 'gallery' || usePageImages()) {
@@ -629,29 +664,60 @@ $('next').onclick = () => {locate(position + 1);rememberReading()};
 $('page').onchange = () => {
   if ($('page').checkValidity()) {locate($('page').valueAsNumber - 1, true);rememberReading()}
 };
-for(const ev of ['wheel','touchmove','pointerdown','keydown']){
-  $('content').addEventListener(ev,()=>{canScrollUntil=Date.now()+1800},{passive:true})
+function readingInput() {
+  const selection=window.getSelection();
+  return !suspended && !document.hidden && !document.querySelector('dialog[open]') &&
+    (!selection||selection.isCollapsed) && !document.activeElement?.matches('input,textarea,[contenteditable="true"]');
 }
+function scrollIntent(event){
+  if(event.type==='keydown'&&!['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))return;
+  if(event.ctrlKey||event.metaKey||event.altKey||event.touches?.length>1)return;
+  canScrollUntil=readingInput()?performance.now()+1200:0
+}
+for(const ev of ['wheel','touchmove','keydown']){
+  $('content').addEventListener(ev,scrollIntent,{passive:true})
+}
+document.addEventListener('selectionchange',()=>{if(!window.getSelection()?.isCollapsed)canScrollUntil=0});
+document.addEventListener('focusin',()=>{if(!readingInput())canScrollUntil=0});
+window.addEventListener('resize',()=>{canScrollUntil=0});
 $('content').onscroll = () => {
   if (!book || $('chapter').hidden || $('content').scrollTop === scrolledTo) return;
   scrolledTo = null;
   const inset = $('content').getBoundingClientRect().top + 38;
+  let next=book.count-1;
   for (const node of $('content').querySelectorAll('[data-index]')) {
     if (node.getBoundingClientRect().bottom > inset) {
-      locate(Number(node.dataset.index));
-      if(Date.now()<canScrollUntil)rememberReading();
-      return;
+      next=Number(node.dataset.index);
+      break;
     }
   }
-  locate(book.count - 1);
-  if(Date.now()<canScrollUntil)rememberReading();
+  // Ignore image loads, selection handles, keyboard and other layout jumps.
+  if(sharedReading && (performance.now()>=canScrollUntil||!readingInput()))return;
+  locate(next);
+  rememberReading();
 };
 
+function movement(pos) {
+  let start=0,end=0;
+  if(sample){
+    const elapsed=performance.now()-sample.now;
+    const skew=Math.abs(Date.now()-sample.wall-elapsed);
+    if(elapsed>=0 && elapsed<60000 && skew<200 && sample.rtt<7000){
+      const margin=Math.ceil(4+elapsed/1000+skew);
+      start=Math.floor(sample.remote+elapsed-margin);
+      end=Math.ceil(sample.remote+elapsed+sample.rtt+margin)
+    }
+  }
+  return {position:pos,rev:readingRev,movement:{page:pageId,seq:++pageSeq,start,end}}
+}
+
 function rememberReading(){
-  if(!book?.starred||manualPoint||conflict)return;
+  if(!book||(!sharedReading&&!book.starred)||manualPoint||conflict||suspended||
+      ($('save').disabled&&!savingPoint))return;
   movedByUser=true;
+  gesture=sharedReading?movement(position):null;
   clearTimeout(readingTimer);
-  readingTimer=setTimeout(flushReading,1300)
+  readingTimer=setTimeout(flushReading,sharedReading?460:1300)
 }
 
 async function flushReading(){
@@ -660,24 +726,34 @@ async function flushReading(){
   if(savingPoint)await savingPoint;
   if(!book||book!==current||!movedByUser||manualPoint||conflict||$('save').disabled)return;
   movedByUser=false;
-  if(same(progress,book)&&progress.position===position){openedRev=progress.rev;return}
-  await save(position,openedRev,true)
+  if(!gesture && same(progress,book)&&progress.position===position){openedRev=progress.rev;return}
+  const event=gesture;
+  gesture=null;
+  await save(event?.position??position,event?.rev??openedRev,true,event)
 }
 
+function alternate(){
+  const marked=ink?.markedEdition;
+  if(marked&&findBook(book)?.editions?.some(e=>same(e,marked)))return {...marked,label:'看划线版'};
+  return book?.alternate;
+}
 function showAlternate(){
-  const other=book?.alternate;
+  const other=alternate();
   $('otherEdition').hidden=!other;
   $('otherEdition').textContent=other?.label||'';
 }
-$('otherEdition').onclick=()=>{if(book?.alternate)openBook(book.alternate)};
+$('otherEdition').onclick=()=>{const other=alternate();if(other)openBook(other)};
 
-async function openBook(item, start, originalRev, pending=null) {
+async function openBook(item,{start,originalRev,pending=null,entry=null}={}) {
   const seq = ++bookSeq;
   if(book){
     await flushReading();
     if(seq!==bookSeq||!book||conflict)return
   }
-  const data = await post('book', {id:item.id, version:item.version});
+  const inkEpoch=ink?.epoch;
+  const chooseEdition=entry&&inkEpoch&&item.starred&&item.editions?.length;
+  const data = await post('book', {id:item.id, version:item.version, ...(inkEpoch ? {inkEpoch} : {}),
+    ...(chooseEdition ? {inkEntry:entry} : {})});
   if (!data || seq !== bookSeq) return;
   if (data.error) {
     toast('这份资料暂时无法打开，请刷新书架。');
@@ -689,7 +765,7 @@ async function openBook(item, start, originalRev, pending=null) {
   showAlternate();
   book.directory=!!findBook(book)?.section;
   updateProgress(data.progress);
-  // 以打开时的进度修订号为准，切回前台也不跳过冲突提示。
+  // 旧版预览仍使用打开时的进度修订号。
   openedRev = originalRev ?? data.progress?.rev ?? 0;
   selectRow();
   $('shortTitle').textContent = book.title;
@@ -702,12 +778,17 @@ async function openBook(item, start, originalRev, pending=null) {
   $('chapter').hidden = !['md','html'].includes(book.kind);
   document.body.classList.add('reading');
   if (!$('chapter').hidden) article();
-  ink?.open();
+  ink?.open(inkEpoch===ink.epoch ? data.underlines : null);
   $('content').focus({preventScroll:true});
   locate(start ?? book.start ?? 0, true);
   // No text, cookies or drafts go to local storage. Reuse only the exact
   // edition that the freshly authenticated shelf and book requests approved.
   if(!pending||!same(pending,book)||pending.continuity!==continuity)return;
+  if(sharedReading){
+    const event=pending.gesture||pending.writing?.event;
+    if(continuity&&event)await save(event.position,event.rev,true,event);
+    return
+  }
   manualPoint=pending.manual;
   if(!continuity||!book.starred)return;
   if(pending.writing && same(progress,book) && progress.position===pending.writing.pos)
@@ -725,20 +806,20 @@ function dismissConflict() {
   $('save').disabled = false;
 }
 
-async function save(pos, rev, automatic=false) {
-  const pending=writing={pos};
-  const request=savingPoint=writeProgress(pos,rev,automatic);
+async function save(pos, rev, automatic=false, event=null) {
+  const pending=writing={pos,event};
+  const request=savingPoint=writeProgress(pos,rev,automatic,event);
   try {await request}
   finally {if(writing===pending)writing=savingPoint=null}
 }
 
-async function writeProgress(pos, rev, automatic) {
+async function writeProgress(pos, rev, automatic, event) {
   const active = book;
   $('save').disabled = true;
-  const data = await post('progress', {id:book.id, version:book.version, position:pos, rev});
+  const data = await post('progress', {id:book.id, version:book.version, position:pos, rev,...event});
   if (active !== book) return;
   if(!data){$('save').disabled=false;return}
-  if (data.error === 'conflict') {
+  if (!event && data.error === 'conflict') {
     updateProgress(data.progress);
     conflict = {position:pos, rev:progress?.rev ?? 0};
     const other = findBook(progress);
@@ -750,8 +831,8 @@ async function writeProgress(pos, rev, automatic) {
   $('save').disabled = false;
   if (data.error) return toast('未能记住位置，请重试。');
   updateProgress(data.progress);
-  openedRev = data.progress.rev;
-  if(!automatic)toast('已记住续读位置');
+  openedRev = data.progress?.rev??0;
+  if(!automatic)toast(data.accepted===false?'已保留刚刚确认的位置':'已记住续读位置');
 }
 
 $('save').onclick = () => {
@@ -759,6 +840,14 @@ $('save').onclick = () => {
   if (book.kind === 'pdf' && !usePageImages()) {
     if (!$('page').reportValidity()) return;
     position = $('page').valueAsNumber - 1;
+  }
+  if(sharedReading){
+    movedByUser=false;
+    clearTimeout(readingTimer);
+    gesture=null;
+    const event=movement(position);
+    save(position,event.rev,false,event);
+    return
   }
   if(book.starred){
     manualPoint=true;

@@ -177,14 +177,15 @@ class Rehearsal:
                 if not active:
                     self.reconnect()
                 elif time.monotonic() >= self.phone.next_check:
-                    valid = self.phone.valid(active)
+                    generation = active.get("generation")
+                    valid = self.verify_active(active)
                     with self.lock:
-                        if active is not self.phone.active:
+                        if active is not self.phone.active or generation != active.get("generation"):
                             continue
                         if valid:
                             try:
                                 if active.get("ready"):
-                                    self.command("phone_refresh", grant=active["link"]["grant"])
+                                    self.renew_phone(active, valid)
                                 self.phone.next_check = time.monotonic() + CHECK_INTERVAL
                                 continue
                             except Refusal:
@@ -231,7 +232,8 @@ class Rehearsal:
             if self.phone.tls_ready(current):
                 failure = "lost"
                 image = qr(current["url"])
-                if self.phone.valid(current):
+                verified = self.verify_active(current)
+                if verified:
                     failure = None
         except ssl.SSLCertVerificationError:
             failure = "certificate"
@@ -246,7 +248,7 @@ class Rehearsal:
                 return
             if not failure:
                 try:
-                    self.activate_phone(current)
+                    self.activate_phone(current, verified)
                     current.update(ready=True,qr=image)
                     self.phone.next_check = time.monotonic() + CHECK_INTERVAL
                     return
@@ -254,7 +256,13 @@ class Rehearsal:
                     failure = "lost"
             self.close_phone(failure)
 
-    def activate_phone(self, current):
+    def verify_active(self, current):
+        return self.phone.valid(current)
+
+    def renew_phone(self, current, verified):
+        self.command("phone_refresh", grant=current["link"]["grant"])
+
+    def activate_phone(self, current, verified):
         self.command("phone_open", link=current["link"])
 
     def issue_code(self):
@@ -364,6 +372,9 @@ class Rehearsal:
                       "phone-list": set(), "phone-open": {"device", "domain", "consent"},
                       "phone-close": set(),
                       "withdraw": {"id", "revision"}, "access": {"enabled"}}
+            if action=="approve" and getattr(self,"permanent",False) and "ink" in args:
+                require(type(args["ink"]) is bool)
+                fields[action] = {"id","code","ink","fence"}
             require(action in fields and args.keys() == fields[action], 400, "invalid")
             if "revision" in args:
                 require(args["revision"] == self.revision, 409, "stale")

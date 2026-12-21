@@ -253,7 +253,12 @@ function createInk() {
     drain();
   }
 
-  function update(result) {
+  function update(result,fromList=false) {
+    // The prior edition may change independently of this page revision.
+    if(fromList && (active.prior||result.markedEdition) && !same(active.prior,result.markedEdition)){
+      active.prior=result.markedEdition;
+      showAlternate();
+    }
     if(result.rev!==active.rev){
       active.rev=result.rev;
       active.lines=result.lines;
@@ -315,22 +320,31 @@ function createInk() {
     drain();
   }
   async function refresh() {
-    if(!active||queue.some(here)||!epoch||suspended)return;
-    const current=active, seq=++active.seq;
-    const result=await post('ink',{...scope(),op:'list'});
+    // A poll must not invalidate an earlier, still-pending read. A write,
+    // a change of edition or a change of grant must still invalidate it.
+    if(!active||active.loading||queue.some(here)||!epoch||suspended)return;
+    const current=active, seq=++current.seq;
+    current.loading=true;
+    let result;
+    try {
+      result=await post('ink',{...scope(),op:'list'});
+    } finally {
+      current.loading=false;
+    }
     if(!result||active!==current||seq!==active.seq)return;
     if(result.error){
       if(result.error==='ink-denied')ready('');
       if(result.error==='missing')close(true);
       return;
     }
-    update(result);
+    update(result,true);
   }
   function close(clear=false) {
     if(clear&&active){
       for(const i of active.marked)active.nodes[i].textContent=book.blocks[i].text;
     }
     active=null;
+    if(clear)showAlternate();
     deferred=false;
     pressed=null;
     showButton(false);
@@ -344,11 +358,14 @@ function createInk() {
     if(!remember){queue=[];undo=null}
     close();
   }
-  function ready(value) {
+  function authorize(value) {
     if(epoch!==value){
       close(true);
       epoch=value;
     }
+  }
+  function ready(value) {
+    authorize(value);
     const pending=queue.length;
     queue=queue.filter(q=>epoch && q.epoch===epoch&&q.continuity===continuity&&findBook(q));
     if(flight&&flight.event!==queue[0]?.event)flight=null;
@@ -359,13 +376,17 @@ function createInk() {
     if(!active)open();else if(!sheet.open)refresh();
     drain();
   }
-  function open() {
+  function open(initial) {
     if(!epoch||!book||!findBook(book)||!['md','html'].includes(book.kind))return;
     let n=0;
     const base=book.blocks.map(b=>{const at=n;n+=b.text.length+1;return at});
     active={base,nodes:content.querySelectorAll('article [data-index]'),
       text:book.blocks.map(b=>b.text).join('\n'),marked:new Set(),lines:[],seq:0};
+    if(initial&&!queue.some(here)){
+      update(initial,true);
+      return;
+    }
     paint();flash();refresh();
   }
-  return {open,close,seal,ready,get waiting(){return queue.length>0}};
+  return {open,close,seal,authorize,ready,get markedEdition(){return active?.prior},get epoch(){return epoch},get waiting(){return queue.length>0}};
 }

@@ -55,11 +55,13 @@ class Reader:
         self.counter = 0
         self.books, self.media_files, self.index = {}, {}, {}
         self.phone = None
+        self.links = {}
         self.phone_checked = 0
         self.probe = None
 
     def disconnect_phone(self):
         self.phone = None
+        self.links = {}
         self.probe = None
         self.devices = {key: d for key, d in self.devices.items() if not d["phone"]}
 
@@ -76,16 +78,34 @@ class Reader:
     def match_phone(self, source, destination):
         with self.lock:
             self.expire()
-            if (self.enabled and self.phone and source in self.phone["sources"]
-                    and destination in self.phone["destinations"]):
-                return self.phone
+            matches = [link for link in self.links.values() if source in link["sources"] and
+                       destination in link["destinations"]]
+            if self.enabled and len(matches)==1:
+                return matches[0]
             return None
+
+    def authorized_link(self, link):
+        return self.links.get(link["grant"]) is link
+
+    def set_links(self, links):
+        # Keep unaffected link objects alive for active requests. A changed
+        # source set invalidates stale sockets, not the remembered browser.
+        updated = {}
+        for link in links:
+            grant = link["grant"]
+            require(grant not in updated,409,"stale")
+            old = self.links.get(grant)
+            updated[grant] = old if old==link else link
+        self.links = updated
+        self.phone = next(iter(updated.values()),None)
+        self.devices = {key:d for key,d in self.devices.items()
+                        if not d["phone"] or key[0] in updated}
 
     def session_key(self, token, link):
         # A browser session cannot be moved between the Mac and a phone or
         # carried across a change of the approved Tailscale device.
         if link is not None:
-            require(self.enabled and link is self.phone, 403, "paused")
+            require(self.enabled and self.authorized_link(link), 403, "paused")
             if token:
                 return link["grant"], digest(token)
         return digest(token)
@@ -121,7 +141,7 @@ class Reader:
             token = secrets.token_urlsafe(32)
             now = self.clock()
             d = dict(id=d["id"], name=d["name"], state="ready", created=now, active=now,
-                     phone=d["phone"])
+                     phone=d["phone"],grant=d.get("grant"))
             self.devices[self.session_key(token, link)] = d
         return {"state": "ready", "revision": self.revision, "device": d["name"],
                 "progress": self.progress}, token
@@ -134,7 +154,7 @@ class Reader:
             self.devices.pop(key)
         require(key not in self.devices, 409, "existing")
         require(not any(d["state"] in ("pending", "approved", "ready")
-                        and d["phone"] == bool(link) and fold(name) == fold(d["name"])
+                        and d.get("grant")== (link["grant"] if link else None) and fold(name) == fold(d["name"])
                         for d in self.devices.values()),
                 409, "duplicate")
         now = self.clock()
@@ -149,7 +169,8 @@ class Reader:
         while code in used or code is None:
             code = f"{secrets.randbelow(1000000):06d}"
         self.devices[key] = dict(id=secrets.token_hex(12), name=name.strip(), state="pending", phone=bool(link),
-                                 code=code, until=now + PAIR_TTL, created=now, active=now)
+                                 code=code, until=now + PAIR_TTL, created=now, active=now,
+                                 grant=link["grant"] if link else None)
         return self.state(key)[0], token
 
     def require_access(self, key):
@@ -246,6 +267,8 @@ class Reader:
                 pending, approved = [], []
                 for d in self.devices.values():
                     info = dict(id=d["id"], name=d["name"], phone=d["phone"])
+                    if getattr(self,"permanent",False) and d.get("grant"):
+                        info["grant"] = d["grant"]
                     if d["state"] == "pending":
                         pending.append(dict(info, code=d["code"],
                                             expiresIn=max(1, int(d["until"] - self.clock()))))
@@ -259,11 +282,14 @@ class Reader:
             elif op == "phone_open":
                 require(self.enabled and not self.phone, 409, "stale")
                 self.probe = None
-                self.phone = data["link"]
+                self.set_links(data.get("links") or [data["link"]])
                 self.phone_checked = self.clock()
-            elif op == "phone_refresh":
+            elif op in ("phone_refresh", "phone_set"):
                 require(self.phone and self.phone["grant"] == data["grant"], 409, "stale")
-                self.phone_checked = self.clock()
+                if "links" in data:
+                    self.set_links(data["links"])
+                if op=="phone_refresh":
+                    self.phone_checked = self.clock()
             elif op == "phone_close":
                 self.disconnect_phone()
             elif op == "access":

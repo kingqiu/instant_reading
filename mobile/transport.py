@@ -68,7 +68,7 @@ def assets(role, permanent=False):
     html = (web / (role + ".html")).read_text(encoding="utf-8")
     if permanent:
         html = html.replace('<html lang="zh-Hans">', '<html lang="zh-Hans" data-edition="4C">')
-        html = html.replace('4B 试运行 · 虚拟资料', '4C 常驻版 R8').replace('4B 试运行', '4C 常驻版 R8')
+        html = html.replace('4B 试运行 · 虚拟资料', '4C 常驻版 R9').replace('4B 试运行', '4C 常驻版 R9')
         html = html.replace('打开轻阅4B.command', '打开轻阅4C.command')
         html = html.replace('只发布选中的虚拟资料，未连接正式笔记库。','连接电脑后，点星的资料会自动加入手机。也可以单独开放目录。')
         html = html.replace('过期后可在终端输入 r 并回车获取新码', '过期后可重新双击获取新码')
@@ -81,7 +81,6 @@ def assets(role, permanent=False):
         else:
             html=html.replace('<script defer src="/reader.js">','<script defer src="/ink.js"></script><script defer src="/reader.js">')
             html=html.replace('仅供本机试读 · 虚拟资料','仅限已授权的设备和浏览器')
-            html=html.replace('把此页加入 Safari 书签或主屏幕，下次直接打开。','把此页加入当前浏览器的书签，下次直接打开。')
     files = {
         "/": ("text/html; charset=utf-8", html.encode()),
         f"/{role}.js": ("text/javascript; charset=utf-8", (web / (role + ".js")).read_bytes()),

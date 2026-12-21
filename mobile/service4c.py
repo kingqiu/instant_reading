@@ -48,7 +48,7 @@ def quick_pair(app, action, fields):
     """Same-user control socket only. Never choose a new vault or change phones."""
     with app.lock:
         record=app.stars.vault
-        if not (record and app.enabled and app.store.data.get("binding")):
+        if not (record and app.enabled and app.store.data.get("bindings")):
             return {"error":"inactive"}
         if not app.stars.link.running():
             return {"error":"starting"}
@@ -84,7 +84,7 @@ def report(app, action, **fields):
         if action == "status":
             app.command("state")
             active = app.phone.state()["phase"]
-            if active == "off" and app.store.data["binding"]:
+            if active == "off" and app.store.data["bindings"]:
                 active = "resuming"
             return dict(service=LABEL, healthy=app.healthy(), enabled=app.enabled,
                         route=active, saved=len(app.store.data["records"]),

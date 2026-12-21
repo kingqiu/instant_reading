@@ -2,7 +2,9 @@
 import socket
 import secrets
 import threading
-import time
+
+from device_access import PhoneAccess
+from reading_points import refresh_points
 
 from mobile_store import Broker, Cabinet
 from mobile_ink import InkShelf
@@ -12,12 +14,11 @@ from star_desk import MiniDesk
 from star_shelf import StarShelf
 from star_wire import Ingress
 from vault_source import SourceIssue
-from private_link import NotReady, PrivateLink
 from rehearsal import Rehearsal
 from transport import Refusal, require
 
 
-class Resident(Rehearsal):
+class Resident(PhoneAccess, Rehearsal):
     permanent = True
     retry_seconds = 10
 
@@ -70,25 +71,8 @@ class Resident(Rehearsal):
         view=Combined(stars,directory,self.store) if stars else directory
         with self.store.lock:
             data=self.store.data
-            point=data['progress']
-            lookup=view.lookup if view else {}
-            saved=point
-            if point and lookup.get(point['id'],{}).get('version')!=point['version']:
-                # Each source restores on its own worker. Do not let the
-                # faster one erase the other's resume position. An unverified
-                # position never goes to the reader, even during that window.
-                is_star=point['id'] in data.get('starPoints',{})
-                pending=(updates.get('starTable',data.get('starTable')) and self.stars.suspended
-                         if is_star else updates.get('publication',data.get('publication')) and not directory)
-                if not pending:
-                    saved=None
-                point=None
-            updates.update(shelf={},progress=saved)
-            if not updates.get('starTable',data.get('starTable')):
-                updates['starPoints']={}
-            elif stars and not self.stars.suspended:
-                updates['starPoints']={i:p for i,p in data.get('starPoints',{}).items()
-                                       if stars.lookup.get(i,{}).get('version')==p['version']}
+            updates['shelf']={}
+            point=refresh_points(data,updates,view,directory,stars,self.stars.suspended)
             if any(data.get(k)!=v for k,v in updates.items()):
                 self.store.commit(**updates)
             self.store.published=view
@@ -150,53 +134,6 @@ class Resident(Rehearsal):
                 and self.reader.poll() is None and self.runner.is_alive() and self.guard.is_alive()
                 and self.ingress.runner.is_alive())
 
-    def open_phone(self, args):
-        require(not self.store.data["binding"], 409, "occupied")
-        return super().open_phone(args)
-
-    def activate_phone(self, current):
-        self.broker.attach(current)
-        try:
-            self.command("phone_open", link=current["link"], passkeys=self.broker.keys.supported)
-        except BaseException:
-            self.broker.detach()
-            raise
-
-    def close_phone(self, reason=""):
-        # Explicit stop erases all trust. A transient link outage only ends sessions.
-        if not reason:
-            self.stars.link.clear()
-        self.generation += 1
-        try:
-            self.broker.detach(forget=not reason)
-        finally:
-            super().close_phone(reason)
-
-    def reconnect(self):
-        with self.lock:
-            pin = self.store.data["binding"]
-            if (not pin or not self.enabled or self.stop.is_set() or self.phone.active
-                    or time.monotonic() < self.resume_at):
-                return
-            self.resume_at = time.monotonic() + self.retry_seconds
-            candidate = PrivateLink(self.phone.target)
-            generation = self.generation
-        # Identity, CLI and TLS checks may be slow. Revocation remains available.
-        try:
-            candidate.restore(pin)
-            with self.lock:
-                if (generation != self.generation or self.store.data["binding"] != pin or
-                        self.phone.active or not self.enabled or self.stop.is_set()):
-                    candidate.close()
-                    return
-                self.phone = candidate
-                self.prepare_phone()
-        except (NotReady, OSError, Refusal, ValueError, TypeError, AttributeError) as exc:
-            candidate.close()
-            with self.lock:
-                if generation == self.generation and not self.phone.active:
-                    self.phone.reason = str(exc) if isinstance(exc, NotReady) else "unavailable"
-
     def command(self, op, **fields):
         if op == "state":
             result = super().command(op, **fields)
@@ -204,13 +141,24 @@ class Resident(Rehearsal):
             saved = self.broker.profiles()
             ids = {r["id"] for r in saved}
             result["devices"] = saved + [d for d in result["devices"] if d["id"] not in ids]
+            with self.store.lock:
+                for item in result["devices"]+result["pending"]:
+                    grant = item.pop("grant",None)
+                    pin = item.pop("pin",None) or self.broker.channels.get(grant,("",))[0]
+                    if pin:
+                        item["phoneId"] = pin[:24]
             return result
         if op == "approve":
             pending = super().command("state")["pending"]
             item = next((d for d in pending if d["id"] == fields["id"] and d["phone"]), None)
+            ink = fields.pop("ink",False)
+            fence = fields.pop("fence",None)
+            if ink:
+                with self.store.lock:
+                    require(item and fence==self.store.ink.options()["fence"],409,"stale")
             if item:
                 require(item["code"] == fields["code"], 409, "stale")
-                self.broker.reserve(item)
+                self.broker.reserve(item,ink)
                 try:
                     return super().command(op, **fields)
                 except Exception:
@@ -237,6 +185,9 @@ class Resident(Rehearsal):
         return super().media(path, token)
 
     def post(self, path, args, token):
+        if path in ("/api/admin/phone-candidates","/api/admin/phone-add","/api/admin/phone-remove"):
+            require(not self.store.failed.is_set(),503,"storage")
+            return self.phone_action(path.rsplit("/",1)[-1],args,token),None
         if path.startswith("/api/admin/stars-"):
             try:
                 return self.stars.post(path.removeprefix('/api/admin/stars-'),args,token),None
@@ -260,16 +211,17 @@ class Resident(Rehearsal):
             if path in ("/api/admin/preview","/api/admin/publish","/api/admin/withdraw"):
                 require(self.authorized(token),401,"unauthorized")
                 require(not self.folders.active and not self.folders.job and not self.stars.active,409,"stale")
-            if (path == "/api/admin/phone-list" and not args and self.store.data["binding"]
+            if (path == "/api/admin/phone-list" and not args and self.store.data["bindings"]
                     and not self.phone.active and self.authorized(token)):
                 return {"phase":"resuming", "reason":self.phone.reason}, None
             answer, cookie = super().post(path, args, token)
             if path=="/api/admin/access" and not self.enabled:
                 self.stars.link.clear()
             if path == "/api/admin/state":
-                if self.store.data["binding"] and not self.phone.active:
+                if self.store.data["bindings"] and not self.phone.active:
                     answer["phone"] = dict(phase="resuming", reason=self.phone.reason)
                 answer["persistent"] = True
+                answer["phones"] = self.phone_groups()
                 answer["folders"] = self.folders.state()
                 answer["stars"] = self.stars.state()
                 with self.store.lock:

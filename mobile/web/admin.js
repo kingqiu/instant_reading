@@ -17,14 +17,14 @@ const gate = el('gate'), desk = el('desk'), review = el('review'), confirmAction
 let state = null, stale = false, busy = false, polling = false, requestId = 0;
 let ticket = null, expiryTimer, noticeTimer;
 let phonePanel = null, scanAfter = 0, scanning = false;
-let selectedPhone = null;
+let selectedPhone = null, addSeq=0, addScanAt=0, fetchingPhones=false;
 const rowById = new Map();
 
 async function api(action, body = {}) {
   const response = await fetch('/api/admin/' + action, {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
     cache:'no-store', credentials:'same-origin', redirect:'error',
-    signal:AbortSignal.timeout(action === 'folders-pick' ? 100000 : action === 'phone-open' ? 30000 : 12000)
+    signal:AbortSignal.timeout(action === 'folders-pick' ? 100000 : ['phone-open','phone-add'].includes(action) ? 30000 : 12000)
   });
   if (!response.ok) throw response;
   return response.json();
@@ -171,12 +171,23 @@ function deviceLabel(item) {
 
 function pairRow(item) {
   const row = node('div', 'pair'), title = node('div', 'line'), buttons = node('div', 'line');
+  const phone=state.phones?.find(p=>p.id===item.phoneId);
+  if(phone)row.append(node('strong','requestPhone',phone.name+' · '+platformName(phone)));
   title.append(deviceLabel(item), node('small','right'));
+  row.append(title,node('div','code',item.code));
+  const ink=node('input','pairInk'), fence=state.ink?.fence;
+  if(phone && state.ink?.available){
+    ink.type='checkbox';
+    const label=node('label','grantInk');
+    label.append(ink,'同时开启「划线和想法」');
+    row.append(label,node('small','inkHelp','可查看已开放文章中的私人想法，也能划线和补写。'));
+  }
   buttons.append(
-    button('核对无误，批准', 'approve primary', () => act('approve', {id:item.id, code:item.code})),
+    button('核对无误，批准', 'approve primary', () => act('approve', {id:item.id,code:item.code,
+      ...(ink.checked?{ink:true,fence}:{})})),
     button('拒绝','deny', () => act('deny', {id:item.id}))
   );
-  row.append(title, node('div','code',item.code), buttons);
+  row.append(buttons);
   return row;
 }
 
@@ -184,13 +195,12 @@ function deviceRow(item) {
   const row = node('div', 'device line');
   row.append(deviceLabel(item));
   const ink=state.ink;
-  if (item.saved && item.phone && ink && (ink.available || ink.selected===item.id)) {
-    const active=ink.selected===item.id;
+  if (item.saved && item.phone && ink && (ink.available || ink.selected.includes(item.id))) {
+    const active=ink.selected.includes(item.id);
     const switcher=button('划线和想法','inkSwitch',()=>{
-      const takingOver=ink.selected&&!active?'原先获准的浏览器将恢复只读。':'';
       ask(active?'关闭划线和想法？':'为「'+item.name+'」开启划线和想法？',
         active?'这个浏览器将恢复只读。已经保存的划线和想法会保留。':
-        '仅限已开放的文章。这个浏览器能查看已有想法、划线和补写，也能取消电脑和知见录的纯划线。'+takingOver,
+        '仅限已开放的文章。这个浏览器能查看已有想法、划线和补写，也能取消电脑和知见录的纯划线。',
         active?'恢复只读':'确认开启',()=>act('ink',{id:item.id,enabled:!active,fence:ink.fence}));
     });
     switcher.setAttribute('aria-pressed',String(active));
@@ -208,7 +218,8 @@ function syncRows(parent, entries, create) {
   const existing = new Map(Array.from(parent.children, n => [n.dataset.id,n]));
   for (const item of entries) {
     let row = existing.get(item.id);
-    const badge = String(!!item.saved) + String(!!item.passkey) + (item.saved ? state.ink?.fence||'' : '');
+    const badge = String(!!item.saved) + String(!!item.passkey) + (item.saved ? state.ink?.fence||'' : '') +
+      (create===pairRow ? JSON.stringify([item.phoneId,!!state.ink?.available,state.ink?.fence,state.phones?.find(p=>p.id===item.phoneId)?.name]):'');
     if (row && row.dataset.badge !== badge) {
       row.remove();
       row = null;
@@ -224,6 +235,106 @@ function syncRows(parent, entries, create) {
   }
   for (const row of existing.values()) row.remove();
 }
+
+function platformName(phone){
+  return {android:'Android',ios:'iPhone',ipados:'iPad'}[phone.platform]||'手机'
+}
+
+// Preserve the controls for unrelated phones through approval and polling.
+function phoneRows(phones,devices) {
+  const root=el('devices');
+  // Before the first phone is added this container can hold multiple
+  // ungrouped local previews. They have no group id and must all be replaced.
+  if(root.firstElementChild && !root.firstElementChild.dataset.group)root.replaceChildren();
+  const groups=new Map(Array.from(root.children,n=>[n.dataset.group,n]));
+  const list=phones.slice();
+  if(devices.some(d=>!d.phoneId))list.push({id:'local',name:'本机预览'});
+  for(const phone of list){
+    const local=phone.id==='local';
+    let group=groups.get(phone.id);
+    if(!group){
+      group=node('section','phoneGroup');
+      group.dataset.group=phone.id;
+      const title=node('div','phoneHeading line');
+      title.append(node('bdi'),node('small','right'));
+      group.append(title,node('div','browsers'));
+      if(!local)group.append(button('移除此手机','removePhone',()=>{
+        const current=state.phones.find(p=>p.id===phone.id);
+        if(!current)return;
+        ask('移除「'+current.name+'」？',
+          '这台手机的所有浏览器配对、待批准申请和通行密钥都会失效。其他手机和已保存的进度、划线、想法保留。',
+          '确认移除',()=>act('phone-remove',{id:phone.id}));
+      }));
+      root.append(group);
+    }
+    groups.delete(phone.id);
+    group.querySelector('bdi').textContent=phone.name;
+    const badge=group.querySelector('small');
+    badge.textContent=local?'':!phone.verified?'等待核验':platformName(phone)+(phone.online?' · 在线':' · 离线');
+    badge.classList.toggle('online',!!phone.online);
+    const rows=devices.filter(d=>local?!d.phoneId:d.phoneId===phone.id);
+    const browsers=group.querySelector('.browsers');
+    if(rows.length)syncRows(browsers,rows,deviceRow);
+    else if(!browsers.querySelector('p'))browsers.replaceChildren(node('p','muted','等待手机扫码申请配对'));
+  }
+  for(const group of groups.values())group.remove();
+}
+
+function closeAdd(){
+  ++addSeq;
+  el('addChoices').hidden=true;
+  el('phoneAdd').textContent='添加手机';
+  el('phoneAdd').setAttribute('aria-expanded','false');
+  el('phoneCandidates').replaceChildren();
+  el('addHint').textContent='';
+}
+
+async function candidates(){
+  if(fetchingPhones||busy||!state?.enabled||el('addChoices').hidden)return;
+  const seq=++addSeq;
+  fetchingPhones=true;
+  const list=el('phoneCandidates');
+  if(!list.children.length)el('addHint').textContent='正在查找已连接的手机…';
+  try{
+    const info=await api('phone-candidates');
+    if(seq!==addSeq||!state?.enabled||el('addChoices').hidden)return;
+    const phones=info.devices.filter(d=>!d.added);
+    el('addHint').textContent=phones.length?'选择一台手机，再用它扫描下方二维码。':
+      '暂未发现其他手机。请在新手机上用同一账号连接 Tailscale。';
+    const existing=new Map(Array.from(list.children,n=>[n.dataset.id,n]));
+    for(const phone of phones){
+      let row=existing.get(phone.id);
+      if(!row){
+        row=button('','addCandidate',()=>act('phone-add',{device:phone.id,domain:info.domain,consent:true}));
+        row.dataset.id=phone.id;
+        row.append(node('bdi'),node('small'));
+        list.append(row)
+      }
+      row.querySelector('bdi').textContent=phone.name+' · '+platformName(phone);
+      row.querySelector('small').textContent=phone.online?'允许申请配对':'离线，连接 Tailscale 后可添加';
+      row.disabled=!phone.online;
+      existing.delete(phone.id)
+    }
+    for(const row of existing.values())row.remove();
+  }catch(error){
+    if(seq!==addSeq)return;
+    if(error.status===401)return lock('管理会话已失效，请重新进入。');
+    list.replaceChildren();
+    el('addHint').textContent='暂时无法核对设备，请检查私网连接。';
+  }finally{
+    fetchingPhones=false;
+    addScanAt=Date.now()+3300;
+  }
+}
+
+el('phoneAdd').onclick=()=>{
+  if(!el('addChoices').hidden)return closeAdd();
+  el('addChoices').hidden=false;
+  el('phoneAdd').textContent='取消添加';
+  el('phoneAdd').setAttribute('aria-expanded','true');
+  candidates();
+};
+el('addRefresh').onclick=candidates;
 
 const phoneErrors = {
   offline:'请先在这台 Mac 上连接 Tailscale。',
@@ -260,6 +371,8 @@ function showPhone(info) {
   const body = el('phoneBody'), phase = info?.phase;
   if (!info || ['on','resuming','scanning','choose','waiting'].includes(phase)) selectedPhone = null;
   body.replaceChildren();
+  el('phoneAdd').hidden=!resident||!['on','resuming'].includes(phase);
+  if(el('phoneAdd').hidden)closeAdd();
   el('phonePanel').hidden = !info;
   el('phoneStart').hidden = !state?.enabled || !!info;
   el('phoneStart').setAttribute('aria-expanded', String(!!info));
@@ -286,26 +399,26 @@ function showPhone(info) {
   }
   const closePhone = () => {
     if (!resident) return act('phone-close', {});
-    ask('关闭手机入口并清除配对？', '当前手机的浏览器和通行密钥将失效。日常使用可以直接关掉管理页，轻阅仍会在后台运行。',
+    ask('关闭手机入口并清除全部手机配对？', '所有手机的浏览器和通行密钥将失效。日常使用可以直接关掉管理页，轻阅仍会在后台运行。',
       '关闭并清除', () => act('phone-close', {}));
   };
   if (phase === 'resuming') {
     title('正在恢复手机入口');
     paragraph('配对已保存。' + (phoneErrors[info.reason === 'lost' ? '' : info.reason] ||
       '等这台 Mac 和原手机连上同一私网后，轻阅会自动重试。'));
-    control('关闭手机入口', 'phoneClose', closePhone);
+    control(resident?'关闭入口并清除全部手机配对':'关闭手机入口', 'phoneClose', closePhone);
     return;
   }
   if (phase === 'preparing') {
     title('正在验证私网 HTTPS');
     paragraph('首次签发证书可能需要一分钟。验证完成后，这里会自动显示手机书架二维码。');
-    control('取消开启', 'phoneClose', closePhone);
+    if(!state?.phones?.length)control('取消开启', 'phoneClose', closePhone);
     return;
   }
   if (phase === 'on') {
     title(resident ? '手机固定网址' : '手机私网已开启');
-    paragraph('仅限「' + info.name + '」。' + (resident ?
-      '首次扫码用 Safari 打开，配对后把这个网址加入书签或主屏幕。' : '用这台设备扫码，在浏览器申请配对。'));
+    paragraph(resident?'已添加的手机共用这个网址。首次扫码请用常用浏览器打开，配对后保存书签。':
+      '仅限「'+info.name+'」。用这台设备扫码，在浏览器申请配对。');
     image(body, '扫码打开移动书架', 'shelfQR');
     const url = node('input');
     url.id = 'phoneUrl';
@@ -325,7 +438,7 @@ function showPhone(info) {
     }, 'copy');
     paragraph(resident ? '可以关掉管理页。请保持这台 Mac 已登录、唤醒并连接 Tailscale。' :
       '保持这台 Mac 唤醒。关闭入口后，手机配对会失效。');
-    control('关闭手机入口', 'phoneClose', closePhone);
+    control(resident?'关闭入口并清除全部手机配对':'关闭手机入口', 'phoneClose', closePhone);
     return;
   }
   if (phase === 'choose') {
@@ -349,12 +462,13 @@ function showPhone(info) {
     }, 'primary');
   } else if (phase === 'waiting') {
     title('正在等手机连接');
-    paragraph('在 iPhone 或 iPad 上用与这台 Mac 相同的账号登录 Tailscale 并连接。Wi-Fi 和蜂窝网络都可以。');
+    paragraph('在 iPhone、iPad 或 Android 手机上用与这台 Mac 相同的账号登录 Tailscale 并连接。Wi-Fi 和蜂窝网络都可以。');
     paragraph('连接后这里会自动显示设备。如需设备审批，请先在 Tailscale 批准加入。');
     const details = node('details');
     details.append(node('summary', '', '还没安装 Tailscale？'));
     if (info.qr) image(details, '扫码前往 App Store 安装 Tailscale', 'appQR');
     else details.append(node('p','','在 App Store 搜索 Tailscale 并安装。'));
+    details.append(node('p','','Android 手机可在应用商店搜索 Tailscale。'));
     body.append(details);
   } else if (info.devices?.length) {
     title('已找到设备，手机入口暂未开启');
@@ -409,7 +523,11 @@ function renderAccess() {
     : pending.length ? '请核对两端的六位数字。只批准你刚刚发起的请求。'
       : resident ? '手机首次配对后直接打开固定网址。每个浏览器可单独撤销。' : '每个浏览器都需单独配对，申请会在这里显示。';
   syncRows(el('pending'), pending, pairRow);
-  syncRows(el('devices'), devices, deviceRow);
+  if(resident&&state.phones.length)phoneRows(state.phones,devices);
+  else {
+    if(el('devices').querySelector('.phoneGroup'))el('devices').replaceChildren();
+    syncRows(el('devices'),devices,deviceRow);
+  }
   if (!enabled) showPhone(null);
   else if (['on','preparing','resuming'].includes(state.phone.phase)) {
     if (phonePanel?.phase !== state.phone.phase || phonePanel.url !== state.phone.url ||
@@ -419,7 +537,7 @@ function renderAccess() {
   } else if (['on','opening','preparing','resuming'].includes(phonePanel?.phase)) {
     showPhone(state.phone.reason ? {phase:state.phone.reason} : null);
   } else if (!phonePanel) el('phoneStart').hidden = false;
-  if (!devices.length) el('devices').append(node('p','muted','还没有配对的浏览器'));
+  if (!devices.length&&!state.phones?.length) el('devices').append(node('p','muted','还没有配对的浏览器'));
   el('deviceCount').textContent = devices.length;
 }
 
@@ -537,6 +655,8 @@ const messages = {
   ink:'划线和想法权限已更新',
   publish:'书架已发布', withdraw:'已从书架撤回', approve:'已批准配对',
   deny:'已拒绝请求', revoke:'已撤销配对', access:'移动访问设置已更新',
+  'phone-add':'已添加，请在新手机的常用浏览器中申请配对',
+  'phone-remove':'已移除此手机，已保存的划线和想法保留',
   'phone-close':'手机入口已关闭，已清除手机配对'
 };
 async function act(action, body) {
@@ -552,6 +672,7 @@ async function act(action, body) {
       return;
     }
     if (action === 'publish') closeReview();
+    if(['phone-add','phone-remove','phone-close'].includes(action))closeAdd();
     await refresh(action, body);
     if (messages[action]) notify(messages[action]);
   } catch (e) {
@@ -559,6 +680,10 @@ async function act(action, body) {
       lock(action === 'login' ? '管理码无效或已使用，请核对终端中的管理码。' : '管理会话已失效，请重新进入。');
     } else if (action === 'login') {
       lock(e.status === 429 ? '操作过于频繁，请稍后重试。' : '暂时无法进入，请检查本机试运行服务。');
+    } else if (action === 'phone-add') {
+      const info=e.json?await e.json().catch(()=>({})):{};
+      notify(info.error==='limit'?'已达配对数量上限，请先移除不用的设备。':'未能确认新手机，请核对设备列表和私网连接。',true);
+      addScanAt=0;
     } else if (action === 'phone-open') {
       const data = e.json ? await e.json().catch(() => ({})) : {};
       showPhone({phase:data.error || 'unavailable'});
@@ -588,6 +713,7 @@ async function poll() {
   polling = true;
   try {
     await refresh();
+    if(!document.hidden&&!el('addChoices').hidden&&Date.now()>=addScanAt)candidates();
     if (phonePanel?.phase === 'waiting' && !document.hidden && Date.now() >= scanAfter) scanPhones(true);
   } catch (e) {
     if (busy) return;

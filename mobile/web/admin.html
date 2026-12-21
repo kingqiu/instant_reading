@@ -70,8 +70,14 @@
           <section id="phonePanel" hidden aria-labelledby="phoneTitle">
             <div class="line">
               <strong id="phoneTitle" role="status"></strong>
+              <button id="phoneAdd" class="right" hidden aria-controls="addChoices" aria-expanded="false">添加手机</button>
               <button id="phoneCancel" class="right">收起</button>
             </div>
+            <section id="addChoices" hidden aria-label="添加手机">
+              <p class="muted" id="addHint" role="status"></p>
+              <div id="phoneCandidates"></div>
+              <button id="addRefresh">重新查找设备</button>
+            </section>
             <div id="phoneBody"></div>
           </section>
           <a id="readerLink" class="line" target="_blank" rel="noopener noreferrer">

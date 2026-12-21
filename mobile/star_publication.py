@@ -422,7 +422,9 @@ class StarPublication:
 class Combined:
     """Only brief public summaries and opaque IDs cross the sandbox boundary."""
     def __init__(self,stars,directory,store):
+        from reading_points import peers
         self.stars,self.directory,self.store=stars,directory,store
+        self.twins=peers(stars,directory)
         self.revision=secrets.token_hex(12)
         self.books=stars.books+(directory.books if directory else [])
         self.lookup={**stars.lookup,**(directory.lookup if directory else {})}

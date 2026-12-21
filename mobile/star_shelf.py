@@ -156,9 +156,12 @@ class StarShelf:
         """Only disclose a position for an edition that is still on the star shelf.
         No directory-only positions, text, device names or local absolute paths.
         """
-        point=self.app.store.data.get('progress')
-        if not point or self.suspended or not self.published:
+        from reading_points import latest_star
+        data=self.app.store.data
+        uid=latest_star(data)
+        if not uid or self.suspended or not self.published:
             return None
+        point=dict(data['starPoints'][uid],id=uid)
         book=self.published.lookup.get(point['id'])
         if not book or book['version']!=point['version'] or point['position']>=book['count']:
             return None
