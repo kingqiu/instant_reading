@@ -1,6 +1,7 @@
 """R7 integration. Two private roots, real HTTP, real reader sandbox, simulated tailnet."""
 import copy
-from contextlib import ExitStack
+from contextlib import ExitStack,contextmanager
+import errno
 import http.client
 import json
 import os
@@ -646,6 +647,89 @@ class StarTests(unittest.TestCase):
         self.assertEqual(len(r.books()),2)
         r.desktop.sync()
         self.assertTrue(all(s['state']=='ready' for s in r.desktop.state()['items']))
+
+    def test_cloud_parent_retries_only_selected_metadata(self):
+        r=self.r
+        a='Books/海边/03-译稿.edited.md'
+        b='Books/海边/01-图解.md'
+        image='Books/海边/images/chart.png'
+        r.put(a,'# 译稿\n\n今天退潮。')
+        r.put(b,'# 图解\n\n今天涨潮。\n![配图](images/chart.png)')
+        r.put(image,_fixtures()['精选/dawn.png'])
+        r.put('Books/海边/unrelated.md','# 旁边的资料\n无关内容')
+        original=fingerprint(r.v),fingerprint(r.pc)
+        parents=[(r.v/p).parent.stat() for p in (a,image)]
+        stat_file,list_names=os.stat,os.listdir
+        local=threading.local()
+        seen,wide=[],[]
+        @contextmanager
+        def permit():
+            local.allowed=True
+            try:
+                yield
+            finally:
+                local.allowed=False
+        def lookup(name,*args,**kw):
+            fd=kw.get('dir_fd')
+            if fd is not None and name!='.obsidian' and any(
+                    os.path.samestat(os.fstat(fd),parent) for parent in parents):
+                if not getattr(local,'allowed',False):
+                    raise OSError(errno.EDEADLK,'cloud parent')
+                seen.append(name)
+            return stat_file(name,*args,**kw)
+        def listing(*args):
+            if getattr(local,'allowed',False):
+                wide.append('enumeration')
+            return list_names(*args)
+        with patch('star_publication.allow_materialize',permit), patch('vault_source.allow_materialize',permit), \
+             patch('os.stat',lookup),patch('os.listdir',listing), \
+             patch.object(StarVault,'walk',side_effect=AssertionError('unexpected walk')) as walk:
+            r.pc_star(a)
+            r.pc_star(b)
+            self.assertEqual({i['title'] for i in r.books()},{'译稿','图解'})
+            self.assertEqual(len(r.book(r.books('图解')[0])['media']),1)
+            self.assertTrue(all(r.book(i)['blocks'] for i in r.books()))
+            self.assertEqual(set(seen),{Path(p).name for p in (a,b,image)})
+            self.assertFalse(wide)
+            walk.assert_not_called()
+            self.assertFalse(r.desktop.data['pending'])
+        self.assertEqual(original,(fingerprint(r.v),fingerprint(r.pc)))
+
+    def test_cloud_retry_does_not_override_denial_or_hash(self):
+        r=self.r
+        r.pc_star()
+        path='Books/新稿.md'
+        r.put(path,'# 同名\n\n原有版本')
+        original=StarVault.spec
+        attempts=[]
+        def unavailable(v,p,**kw):
+            if v.record['path']==str(r.v) and p==path:
+                attempts.append(p)
+                raise OSError(err,'unavailable')
+            return original(v,p,**kw)
+        with patch.object(StarVault,'spec',unavailable), \
+             patch('star_publication.allow_materialize') as retry:
+            err=errno.EACCES
+            r.pc_star(path)
+            retry.assert_not_called()
+            attempts.clear()
+            err=errno.EDEADLK
+            r.refresh()
+            self.assertEqual(len(attempts),2)
+            retry.assert_called_once_with()
+            self.assertEqual(len(r.books()),1)
+            self.assertEqual(next(s for s in r.server.stars.status()['items']
+                                  if s['path']==path)['state'],'pending')
+        r.put(path,'# 同名\n\n不同的内容',side='mini')
+        r.refresh()
+        self.assertEqual(next(s for s in r.server.stars.status()['items']
+                              if s['path']==path)['state'],'different')
+        self.assertEqual(len(r.books()),1)
+        r.pc_star(path,False)
+        r.put(path,'# 同名\n\n原有版本',side='mini')
+        r.refresh()
+        self.assertEqual(len(r.books()),1)
+        self.assertFalse(r.books('同名'))
 
     def test_08_follow_verified_move_wait_and_reject_new_file(self):
         r=self.r

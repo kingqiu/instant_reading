@@ -1,9 +1,10 @@
 """Read-through, in-memory index. Never store a copy of the corpus on disk."""
-import os, re, time, stat, posixpath, threading, unicodedata
+import re, time, stat, posixpath, threading, unicodedata
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 from collections import Counter, defaultdict
-from storage import StoreError, allowed
+from datetime import datetime
+from storage import StoreError, allow_download, cloud_blocked
 import htmlpreview, retrieval, hashlib
 
 KINDS={'md':'md','pdf':'pdf','html':'html','htm':'html',**{s:'image' for s in 'jpg jpeg webp png gif avif bmp svg tiff tif heic heif'.split()}}
@@ -35,6 +36,14 @@ def extract(raw):
     # Avoid filling search results with base64 image payloads.
     return norm(re.sub(r'data:image/\S{1,32};base64,[A-Za-z0-9+/=]{256,}','',raw))
 
+# Cloud-only article names are often just a slug. Fetch titles for small,
+# recent Chinese reading copies only. Other documents keep lazy loading.
+_ARCHIVE_COPY = re.compile(
+    r'Learning/(?:Youtube|web/articles)/[^/]+/article\.zh-CN(?:\.edited)?\.md', re.I)
+_TITLE_LIMIT = 512 * 1024
+_TITLE_BATCH = 4
+
+
 class Index:
     def __init__(self,store):
         self.store=store
@@ -43,6 +52,7 @@ class Index:
         self.fields={}
         self.groups={}
         self.failed_signatures={}
+        self.deferred_titles=set()
         self.busy=True
         self.generation=0
         self.last=0
@@ -73,37 +83,36 @@ class Index:
     def scan(self):
         old=self.data[0]; new={}; paths={}; base=defaultdict(list); siblings=defaultdict(list)
         todo=[]; full={}; bad=0;failed={}
-        stack=[('',self.store.root)]
+        stack=['']
         while stack:
-            rel,folder=stack.pop()
+            folder=stack.pop()
             try:
-                with os.scandir(folder) as items:
-                    for e in items:
-                        if e.name.startswith('.'):continue
-                        path=rel+e.name
-                        if not allowed(path):continue
-                        if e.is_dir(follow_symlinks=False):
-                            if not getattr(e.stat(follow_symlinks=False),'st_flags',0) & getattr(stat,'UF_HIDDEN',0):stack.append((path+'/',e.path))
-                            continue
-                        kind=KINDS.get(e.name.rsplit('.',1)[-1].lower()) if '.' in e.name else None
-                        if not kind or not e.is_file(follow_symlinks=False):continue
-                        try:st=e.stat(follow_symlinks=False)
-                        except OSError:bad+=1;continue
-                        if st.st_nlink!=1 or getattr(st,'st_flags',0) & getattr(stat,'UF_HIDDEN',0):continue
-                        sig=(st.st_size,st.st_mtime_ns,st.st_ino)
-                        doc=old.get(path)
-                        if not doc or doc['sig']!=sig:
-                            title=label(path)
-                            doc=dict(path=path,title=title,kind=kind,zone=zone(path),size=st.st_size,
-                                     time=st.st_mtime_ns//1000000,sig=sig,key=norm(title+' '+path))
-                        elif path in self.full:full[path]=self.full[path]
-                        if kind in ('md','html') and path not in full:
-                            if self.failed_signatures.get(path)==sig:
-                                failed[path]=sig
-                                bad+=1
-                            else:todo.append(doc)
-                        new[path]=doc;paths[norm(path)]=path;base[norm(e.name)].append(path);siblings[rel[:-1]].append(path)
-            except OSError:bad+=1
+                entries,errors=self.store.entries(folder)
+            except (OSError,StoreError):
+                bad+=1
+                continue
+            bad+=errors
+            for path,st in entries:
+                if stat.S_ISDIR(st.st_mode):
+                    stack.append(path)
+                    continue
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1:continue
+                name=posixpath.basename(path)
+                kind=KINDS.get(name.rsplit('.',1)[-1].lower()) if '.' in name else None
+                if not kind:continue
+                sig=(st.st_size,st.st_mtime_ns,st.st_ino)
+                doc=old.get(path)
+                if not doc or doc['sig']!=sig:
+                    title=label(path)
+                    doc=dict(path=path,title=title,kind=kind,zone=zone(path),size=st.st_size,
+                             time=st.st_mtime_ns//1000000,sig=sig,key=norm(title+' '+path))
+                elif path in self.full:full[path]=self.full[path]
+                if kind in ('md','html') and path not in full:
+                    if self.failed_signatures.get(path)==sig:
+                        failed[path]=sig
+                        bad+=1
+                    else:todo.append(doc)
+                new[path]=doc;paths[norm(path)]=path;base[norm(name)].append(path);siblings[folder].append(path)
         if old and not new and bad:raise RuntimeError('库临时不可用')
         changed=(len(old)!=len(new) or any(old.get(k) is not v for k,v in new.items()))
         if changed or not self.generation:
@@ -114,11 +123,27 @@ class Index:
             self.generation+=1
         self.full=full
         self.ready.set()
+        midnight=datetime.now().replace(hour=0,minute=0,second=0,microsecond=0).timestamp()*1000
+        remaining=_TITLE_BATCH
+        # Skip unsuccessful title downloads for one pass so other new arrivals
+        # can still use the bounded batch while a provider is offline.
+        previous,self.deferred_titles=self.deferred_titles,set()
         for d in sorted(todo,key=lambda d:-d['time']):
             p=d['path']
             try:
                 if d['kind']=='md':
-                    txt=self.store.read(p)['text']
+                    try:
+                        txt=self.store.read(p)['text']
+                    except (StoreError, OSError) as exc:
+                        if not (remaining and p not in previous and cloud_blocked(exc)
+                                and midnight<=d['time']<=time.time()*1000
+                                and 0<d['size']<=_TITLE_LIMIT and _ARCHIVE_COPY.fullmatch(p)):
+                            raise
+                        remaining-=1
+                        self.deferred_titles.add(p)
+                        with allow_download():
+                            txt=self.store.read(p,limit=_TITLE_LIMIT)['text']
+                        self.deferred_titles.discard(p)
                     self.fields[p]=retrieval.describe(p,txt)
                     if self.fields[p][1]:
                         # Anchor metadata includes unselected context, not a reader's quote.

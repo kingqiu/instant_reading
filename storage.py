@@ -41,6 +41,37 @@ class StoreError(Exception):
         self.status = status
 
 
+@contextmanager
+def allow_download():
+    # macOS <sys/resource.h>. Never change the process policy: the indexer
+    # must not download the entire vault when it scans for searchable text.
+    import ctypes
+    materialize, thread, on = 3, 1, 2
+    unavailable = 'macOS 未允许轻阅下载此文件。请在访达中将它设为离线可用后重试。'
+    try:
+        libc = ctypes.CDLL(None)
+        get_policy, set_policy = libc.getiopolicy_np, libc.setiopolicy_np
+    except (AttributeError, OSError):
+        raise StoreError(503, unavailable) from None
+    previous = get_policy(materialize, thread)
+    if previous < 0 or set_policy(materialize, thread, on) != 0:
+        raise StoreError(503, unavailable)
+    try:
+        yield
+    finally:
+        set_policy(materialize, thread, previous)
+
+
+def read_cause(exc):
+    if isinstance(exc, StoreError):
+        return exc.__context__ if exc.status == 500 else None
+    return exc
+
+
+def cloud_blocked(error):
+    return sys.platform == 'darwin' and getattr(read_cause(error), 'errno', None) == errno.EDEADLK
+
+
 def allowed(path: str) -> bool:
     """Check relative names, including directories called by the index walker."""
     if (not isinstance(path, str) or not path or '\\' in path or '\x00' in path
@@ -260,6 +291,43 @@ class Storage:
             if fd is not None:
                 os.close(fd)
 
+    def entries(self, folder: str):
+        """List one directory. Only promote metadata, never open the child files."""
+        if folder and not allowed(folder):
+            raise StoreError(403, '该目录不在可访问范围内。')
+        prefix = folder + '/' if folder else ''
+
+        def collect(retrying):
+            rows = []
+            failed = 0
+            # The trailing slash lets _parent reopen every component without
+            # following links, even if a folder was replaced between attempts.
+            with self._parent(prefix) as (fd, _), os.scandir(fd) as items:
+                for entry in items:
+                    path = prefix + entry.name
+                    if not allowed(path):
+                        continue
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError as exc:
+                        if not retrying and cloud_blocked(exc):
+                            raise
+                        failed += 1
+                        continue
+                    if not getattr(info, 'st_flags', 0) & getattr(stat, 'UF_HIDDEN', 0):
+                        rows.append((path, info))
+            return rows, failed
+
+        try:
+            return collect(False)
+        except (StoreError, OSError) as exc:
+            if not cloud_blocked(exc):
+                raise
+        # scandir can fail on its first iteration or halfway through. Publish
+        # one complete listing so a second attempt never duplicates siblings.
+        with allow_download():
+            return collect(True)
+
     def open_asset(self, path: str) -> tuple[BinaryIO, str]:
         """Caller must close the stream and isolate active HTML/SVG content."""
         _check(path, MIMES)
@@ -271,10 +339,10 @@ class Storage:
         with stream:
             return _limited(stream, ASSET_LIMIT), mime
 
-    def read(self, path: str) -> dict:
+    def read(self, path: str, *, limit: int = NOTE_LIMIT) -> dict:
         _check(path, {'.md'})
         with self._parent(path) as (fd, name), _open(fd, name) as stream:
-            return _note(path, _limited(stream, NOTE_LIMIT))
+            return _note(path, _limited(stream, min(limit, NOTE_LIMIT)))
 
     def capture_read_index(self):
         """The only hidden file readable by the capture service, never via read()."""

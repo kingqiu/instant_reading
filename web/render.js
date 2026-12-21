@@ -48,6 +48,14 @@
     item.scrollIntoView({block: 'start'});
     return true;
   }
+  // Only a failed, same-origin note image gets a retry. Removed notes and
+  // external placeholders have no pending timer or durable URL.
+  const pendingImages = new WeakMap();
+  function retryNoteImages(container, changed) {
+    for (const el of container.querySelectorAll('.image-placeholder')) {
+      pendingImages.get(el)?.(changed);
+    }
+  }
   function renderNote(container, markdown, path, {openLink, assetUrl} = {}) {
     const root = document.createDocumentFragment(), ids = new Set();
     let body = String(markdown || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
@@ -103,16 +111,17 @@
         span.textContent = alt ? text + ' · ' + alt : text;
         return span;
       };
-      let url;
-      if (local(target) && !target.startsWith('#')) {
+      function source() {
+        if (!local(target) || target.startsWith('#')) return;
         try {
           const src = assetUrl?.(target);
           if (src) {
             const u = new URL(src, location.href);
-            if (u.origin === location.origin && /^https?:$/.test(u.protocol)) url = u.href;
+            if (u.origin === location.origin && /^https?:$/.test(u.protocol)) return u.href;
           }
         } catch {}
       }
+      const url = source();
       if (!url) { parent.append(missing()); return; }
       const img = add(parent, 'img', 'note-image');
       img.alt = alt;
@@ -123,7 +132,32 @@
         img.width = Math.min(4096, +size[1]);
         if (size[2]) img.height = Math.min(4096, +size[2]);
       }
-      img.addEventListener('error', () => img.replaceWith(missing()), {once: true});
+      let placeholder, delay = 5000;
+      img.addEventListener('error', () => {
+        if (!placeholder) {
+          placeholder = missing();
+          img.replaceWith(placeholder);
+        }
+        const after = Date.now() + delay;
+        delay = Math.min(delay * 2, 300000);
+        pendingImages.set(placeholder, changed => {
+          if (!changed && Date.now() < after) return;
+          const next = source();
+          if (!next) return;
+          pendingImages.delete(placeholder);
+          img.loading = 'eager'; // A detached lazy image cannot enter the viewport.
+          img.src = next;
+        });
+      });
+      img.addEventListener('load', () => {
+        if (!placeholder || !container.contains(placeholder)) return;
+        const box = placeholder.closest('#scrollPage');
+        const above = box && placeholder.getBoundingClientRect().bottom < box.getBoundingClientRect().top;
+        const height = above && box.scrollHeight;
+        placeholder.replaceWith(img);
+        if (height) box.scrollTop += box.scrollHeight - height;
+        placeholder = null;
+      });
       img.src = url;
     }
     function wiki(parent, t) {
@@ -220,5 +254,6 @@
     container.replaceChildren(root);
   }
   window.renderNote = renderNote;
+  window.retryNoteImages = retryNoteImages;
   window.scrollNoteToHeading = scrollNoteToHeading;
 })();

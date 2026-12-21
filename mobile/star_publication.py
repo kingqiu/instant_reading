@@ -1,6 +1,7 @@
 """Build read-only star editions off the request thread; no raw source on the reader."""
 import base64
 from collections import defaultdict
+import errno
 import json
 import os
 import secrets
@@ -12,7 +13,7 @@ from shelf_raster import Rasterizer
 from shelf_snapshot import check_limits, check_path, edition, page_id
 from star_source import StarVault, TEXT, chinese, illustration, nfc, paragraph_match, sha, work
 from transport import MAX_MESSAGE, encode, require
-from vault_source import SourceIssue, anchor, key
+from vault_source import SourceIssue, allow_materialize, anchor, key
 
 # Missing metadata during sync is not a deletion. Only count independent,
 # complete checks of the original, healthy library with the same parent.
@@ -63,8 +64,11 @@ def resolve_moves(vault,table,now,stop):
             if vault.spec(item['path'])['identity']==item['identity']:
                 item.pop('absent',None)
                 continue
-        except (OSError,SourceIssue):
-            pass
+        except (OSError,SourceIssue) as exc:
+            # A cloud placeholder is not a move. Let identify retry the exact
+            # granted path, without walking the library to look for a rename.
+            if isinstance(exc,OSError) and exc.errno==errno.EDEADLK:
+                continue
         if now>=item.get('absent',{}).get('next',0):
             missing[item['identity']]=uid
     if not missing:
@@ -121,13 +125,27 @@ class Export:
         self.raw_bytes=0
         self.related={}
 
+    def _metadata(self,check,*args):
+        # A dataless ancestor can block a lookup before read_checked runs.
+        # Retry one exact, authorized path, including all root and link checks.
+        # Never enable downloads during listing, pairing or version discovery.
+        try:
+            return check(*args)
+        except OSError as exc:
+            if exc.errno!=errno.EDEADLK:
+                raise
+        if self.stop():
+            raise SourceIssue('cancelled')
+        with allow_materialize():
+            return check(*args)
+
     def material(self,path,spec=None):
         check_path(path)
         if self.stop():
             raise SourceIssue('cancelled')
         if path in self.cache:
             return self.cache[path]
-        spec=spec or self.vault.spec(path)
+        spec=spec or self._metadata(self.vault.spec,path)
         old=self.table['rows'].get(path)
         if old and old['spec']==spec and (old.get('screened') or spec['kind'] not in TEXT):
             # A missing or partially written blob never counts as ready.
@@ -158,7 +176,7 @@ class Export:
             # the pin across a missing-file scan, even after the copy is gone.
             if p in self.clicked:
                 return self.material(p)
-            spec=self.vault.spec(p)
+            spec=self._metadata(self.vault.spec,p)
             name=key(nfc(p))
             if self.related.get(name,spec['identity'])!=spec['identity']:
                 raise SourceIssue('changed')
@@ -190,7 +208,7 @@ class Export:
 
     def identify(self,item):
         path=item['path']
-        spec=self.vault.spec(path)
+        spec=self._metadata(self.vault.spec,path)
         if item.get('identity') and spec['identity']!=item['identity']:
             raise SourceIssue('changed')
         if item.get('blocked')==spec['stamp'] and item.get('issue') in ('private','different','format'):
@@ -322,11 +340,11 @@ class Export:
                         stars[u]['issue']=getattr(exc,'reason','pending')
             check_limits(self.current)
             for p,spec in specs.items():
-                self.vault.verify_one(p,spec)
+                self._metadata(self.vault.verify_one,p,spec)
             for path,row in self.current.items():
                 if self.stop():
                     raise SourceIssue('cancelled')
-                self.vault.verify_one(path,row['spec'])
+                self._metadata(self.vault.verify_one,path,row['spec'])
             table.update(groups=sorted(groups,key=lambda g:g['order'],reverse=True),rows=self.current)
         finally:
             self.raster.close()

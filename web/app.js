@@ -454,7 +454,10 @@ async function link(target){
   else modal('找到同名文件，请选择',hits.map(p=>'<button data-path="'+esc(p)+'" class="pick">'+esc(p)+'</button>').join(''))
  }catch(e){toast(e.message)}
 }
-function markdown(el,text){window.renderNote(el,text,note.path,{openLink:link,assetUrl:target=>media(note.path,{target})})}
+function markdown(el,text){
+ const path=note.path;
+ window.renderNote(el,text,path,{openLink:link,assetUrl:target=>media(path,{target})})
+}
 function panel(title,inside){return '<section class="box"><div class="sidehead"><h2>'+esc(title)+'</h2></div>'+inside+'</section>'}
 function fileButton(x){return '<button class="filelink" data-path="'+esc(x.path)+'" title="'+esc(x.path)+'">'+ico(x.kind||'paper')+esc(x.kind?file(x.path):x.title)+'</button>'}
 function markMatches(){
@@ -947,6 +950,9 @@ async function check(refresh=false){
   if(stopped)return;
   updateStatus(st);
   if(st.stars)window.StarDesk?.receive(st.stars);
+  if(doc?.kind==='md'&&doc===note&&!editing&&!document.hidden){
+   window.retryNoteImages?.($('body'),reconnected||refresh||st.gen!==before)
+  }
   if(!queryComposing&&(reconnected||st.gen!==before||st.visibilityRevision!==visibilityRevision||refresh||pendingInitial)){
    // A new record can push a visible article onto the next page in file view.
    const row=$('rows').querySelector('.row.selected')?.getBoundingClientRect(),box=$('rows').getBoundingClientRect();

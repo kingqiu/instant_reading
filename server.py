@@ -1,12 +1,11 @@
 """Personal, loopback-only vault reader. No externally loaded code, no telemetry."""
 import errno
-from contextlib import contextmanager
 import sys, os, json, mimetypes, time, secrets, threading, re, posixpath, shutil, subprocess
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from configure import STATE, VAULT_ID, private_write, registered_vaults
-from storage import Storage, StoreError
+from storage import Storage, StoreError, allow_download as _allow_download, read_cause as _read_cause
 from library import Index
 from visibility import Visibility
 import htmlpreview, annotations, hashlib, hmac, base64, stat, tempfile
@@ -51,31 +50,6 @@ def startup_store():
 _RETRY_DELAYS = (0.5, 1, 2, 3)
 _TRANSIENT = {errno.EAGAIN, errno.ETIMEDOUT, errno.EBUSY, errno.ENETDOWN,
               errno.ENETUNREACH, errno.ENOTCONN, errno.EINTR, errno.ESTALE}
-
-@contextmanager
-def _allow_download():
-    # macOS <sys/resource.h>. Never change the process policy: the indexer
-    # must not download the entire vault when it scans for searchable text.
-    import ctypes
-    materialize, thread, on = 3, 1, 2
-    unavailable = 'macOS 未允许轻阅下载此文件。请在访达中将它设为离线可用后重试。'
-    try:
-        libc = ctypes.CDLL(None)
-        get_policy, set_policy = libc.getiopolicy_np, libc.setiopolicy_np
-    except (AttributeError, OSError):
-        raise StoreError(503, unavailable) from None
-    previous = get_policy(materialize, thread)
-    if previous < 0 or set_policy(materialize, thread, on) != 0:
-        raise StoreError(503, unavailable)
-    try:
-        yield
-    finally:
-        set_policy(materialize, thread, previous)
-
-def _read_cause(exc):
-    if isinstance(exc, StoreError):
-        return exc.__context__ if exc.status == 500 else None
-    return exc
 
 def cloud_read(store, path, operation):
     # Only called with indexed paths. Keep the store's no-follow checks on every attempt.
