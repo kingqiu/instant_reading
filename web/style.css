@@ -351,3 +351,26 @@ dialog.light{width:fit-content;max-width:96vw;max-height:94dvh}dialog.light img{
   body:not(.focus) .bread #recordSource{font-size:13px}
  }
 }
+
+/* Keep all reader controls outside the isolated interactive document. */
+#actions .interactiveTrigger{color:var(--acc);background:var(--tint);font-weight:600}
+#actions .interactiveTrigger:hover{background:#d7e9df}
+#interactiveTrust .interactiveFile{margin-top:16px;padding:12px 14px;background:var(--faint);border-radius:9px;overflow-wrap:anywhere}
+#interactiveTrust .interactiveFile span{display:block;color:var(--muted);font-size:13px;margin-top:3px}
+#interactiveTrust p{color:var(--sub);line-height:1.75}
+#interactiveTrust label{display:flex;gap:8px;align-items:baseline;margin:18px 0;cursor:pointer}
+#interactiveTrust input{margin:0;accent-color:var(--acc)}
+.interactiveButtons,.interactiveBar{display:flex;align-items:center;gap:10px}
+.interactiveButtons{justify-content:flex-end}
+#interactiveView{margin:0;inset:0;width:100%;height:100%;max-width:none;max-height:none;border:none;border-radius:0;padding:0;overflow:hidden}
+#interactiveView[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
+.interactiveBar{min-width:0;padding:6px 16px;border-bottom:1px solid var(--line)}
+.interactiveBar strong{flex:none;color:var(--acc)}
+#interactiveTitle{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#interactiveStage{display:grid;place-items:center;min-width:0;min-height:0;color:var(--muted)}
+#interactiveStage iframe{display:block;border:0;width:100%;height:100%;min-width:0;min-height:0}
+@media(max-width:760px){
+ .interactiveBar{gap:6px;padding:6px 8px}
+ .interactiveBar small{display:none}
+ .interactiveBar button.btn{padding:0 9px}
+}

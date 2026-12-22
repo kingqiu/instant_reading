@@ -59,6 +59,30 @@ const Quick=(()=>{
   fit();
   doc.defaultView.addEventListener('resize',fit,{signal})
  }
+ // These controls belong to the reader. No author script runs in the preview.
+ function bindSlides(root,signal){
+  const pages=Array.from(root.querySelectorAll(':scope > article'));
+  if(!pages.length)return;
+  const owner=root.ownerDocument;
+  function go(index){
+   const page=pages[index];
+   if(!page)return;
+   owner.scrollingElement.scrollTop+=page.getBoundingClientRect().top;
+   page.focus({preventScroll:true})
+  }
+  root.addEventListener('click',e=>{
+   const link=e.target.closest('nav a');
+   const match=link?.getAttribute('href')?.match(/^#slide-(\d+)$/);
+   if(!match)return;
+   e.preventDefault();go(Number(match[1])-1)
+  },{signal});
+  owner.addEventListener('keydown',e=>{
+   if(e.defaultPrevented||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey)return;
+   if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
+   const index=pages.findLastIndex(page=>page.getBoundingClientRect().top<=owner.documentElement.clientHeight/3);
+   e.preventDefault();go(index+(e.key==='ArrowRight'?1:-1))
+  },{signal})
+ }
  function attach(root,doc,plain=false,slot='main',frame=null,originalView=null){
   detach(slot);
   if(!doc.rev||!['md','html'].includes(doc.kind))return;
@@ -68,6 +92,7 @@ const Quick=(()=>{
   const owner=root.ownerDocument,signal=c.abort.signal;
   if(frame){
    if(!plain)fitPagePadding(owner,signal);
+   if(!plain&&!doc.minutes&&root.hasAttribute('data-qy-deck'))bindSlides(root,signal);
    const css=owner.createElement('style');
    css.textContent=Array.from(document.styleSheets).flatMap(sheet=>Array.from(sheet.cssRules))
     .filter(r=>r.selectorText?.startsWith('#body .mine')||r.selectorText==='#body mark .mineQuote')

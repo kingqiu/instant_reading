@@ -151,7 +151,7 @@ function setupReaderHeader(){
   if(bread.hidden||toggle.hidden||editing)return;
   const minTitle=Math.min(160,Math.max(84,bread.clientWidth*.23));
   const optional=[$('actions').querySelector('.star'),$('actions').querySelector('[data-act=focus]'),$('compare'),
-   ...$('actions').querySelectorAll('[data-act=minus],[data-act=plus],[data-act=fit],[data-act=html],[data-act=edit]')];
+   ...$('actions').querySelectorAll('[data-act=minus],[data-act=plus],[data-act=fit],[data-act=html],[data-act=interactive],[data-act=edit]')];
   for(const b of optional){
    if(!b||b.hidden)continue;
    if($('crumb').clientWidth>=minTitle&&bread.scrollWidth<=bread.clientWidth)break;
@@ -352,6 +352,7 @@ function listUI(){
  $('filters').innerHTML=Object.entries({'':'全部',...types}).map(([k,v])=>'<button data-kind="'+k+'" aria-pressed="'+(k===kind)+'" class="'+(k===kind?'on':'')+'">'+v+'</button>').join('')
 }
 function emptyReader(message){
+ Interactive.stop();
  Quick.detachMain();
  if(minutesDraft){releaseMinutes();editing=dirty=false}
  else if(editing)endEdit();
@@ -625,6 +626,81 @@ function compose(m){
  $('markPreview').onclick=()=>request(false);$('markSave').onclick=()=>request(true)
 }
 
+
+// The static pane stays mounted. An explicit toolbar click is required even
+// for a remembered version; opening a search result never runs its scripts.
+const Interactive=(()=>{
+ const prompt=$('interactiveTrust'),view=$('interactiveView'),stage=$('interactiveStage');
+ const remember=$('interactiveRemember'),forget=$('interactiveForget');
+ let current=null;
+ const records=()=>{
+  const rows=readLocal('interactiveVersions');
+  return Array.isArray(rows)?rows.filter(r=>typeof r?.path==='string'&&typeof r.rev==='string'):[]
+ };
+ function update(doc,keep){
+  const rows=records().filter(r=>r.path!==doc.path);
+  if(keep)rows.unshift({path:doc.path,rev:doc.rev});
+  return writeLocal('interactiveVersions',rows.slice(0,80))
+ }
+ function stop(){
+  current=null;
+  stage.replaceChildren();
+  if(view.open)view.close();
+  if(prompt.open)prompt.close()
+ }
+ function request(){
+  if(note?.kind!=='html'||editing||view.open||prompt.open)return;
+  pin();
+  const doc=note;
+  current={doc};
+  if(records().some(r=>r.path===doc.path&&r.rev===doc.rev))return present(doc,true,false);
+  $('interactiveName').textContent=file(doc.path);
+  $('interactiveFolder').textContent=folder(doc.path)||'笔记库根目录';
+  remember.checked=false;
+  prompt.showModal()
+ }
+ async function present(doc,known,keep){
+  const opening=current;
+  $('interactiveTitle').textContent=file(doc.path);
+  forget.hidden=!known;
+  stage.textContent='正在核对文件版本…';
+  view.showModal();
+  try{
+   const result=await api('interactive-open',{path:doc.path,rev:doc.rev});
+   if(!view.open||current!==opening||note!==doc)return;
+   if(!/^\/interactive\/[A-Za-z0-9_-]{43}$/.test(result.url))throw Error('无法打开交互阅读，请重试。');
+   if(keep)forget.hidden=!update(doc,true);
+   const frame=document.createElement('iframe');
+   frame.title='交互阅读 · '+file(doc.path);
+   frame.setAttribute('sandbox','allow-scripts');
+   frame.referrerPolicy='no-referrer';
+   frame.onload=()=>{if(view.open&&frame.isConnected)frame.focus()};
+   frame.src=result.url;
+   stage.replaceChildren(frame)
+  }catch(e){
+   if(!view.open||current!==opening||note!==doc)return;
+   stop();
+   if(e.code===409)warn(e.message);
+   else toast(e.message)
+  }
+ }
+ $('interactiveCancel').onclick=stop;
+ $('interactiveStart').onclick=()=>{
+  const doc=current?.doc;
+  if(!doc||doc!==note||!prompt.open)return stop();
+  prompt.close();
+  present(doc,false,remember.checked)
+ };
+ $('interactiveExit').onclick=stop;
+ forget.onclick=()=>{
+  if(current&&update(current.doc,false)){stop();toast('已取消信任，下次打开交互阅读需重新确认。')}
+ };
+ view.addEventListener('close',()=>{if(!view.open)stop()});
+ prompt.addEventListener('close',()=>{if(!prompt.open&&!view.open)current=null});
+ window.addEventListener('pagehide',stop);
+ return {request,stop}
+})();
+
 function readerHeadings(){
  if(note?.kind==='html'){
   if($('headerToggle').hidden)return [];
@@ -650,7 +726,7 @@ function toolbar(){
  else{
   t=($('body').querySelector('mark.found')?'<div class="matchnav"><button data-act="prevHit" aria-label="上一处">↑</button><small id="countHits"></small><button data-act="nextHit" aria-label="下一处">↓</button></div>':'')+starBtn(note.path);
   if(note.kind==='md')t+=button('minus','A−')+button('plus','A＋');
-  if(note.kind==='html')t+=button('html',htmlText?'网页排版':note.query?'纯文字定位':'纯文字');
+  if(note.kind==='html')t+=button('interactive','交互阅读','', 'interactiveTrigger')+button('html',htmlText?'网页排版':note.query?'纯文字定位':'纯文字');
   if(note.kind==='image')t+=button('minus','－')+button('fit','适应')+button('plus','＋');
   const focused=document.body.classList.contains('focus'),label=focused?'退出专注':'专注阅读';
   t+='<button class="square" data-act="focus" title="'+label+'" aria-label="'+label+'">'+ico(focused?'split':'focus')+'</button>';
@@ -682,6 +758,7 @@ function renderPage(phone=null){
  return Promise.all([fetchMarks(note),frameReady])
 }
 async function route(st){
+ Interactive.stop();
  releaseMinutes();Quick.detachMain();
  if(!st.path){pinned=false;prior=null;emptyReader('从左侧选择资料');if(!mobile.matches&&items.length)previewFirst();return}
  gallery=null;
@@ -981,6 +1058,7 @@ function handleAction(a){
  }
  if(a==='edit')return edit();
  if(a==='focus'){document.body.classList.toggle('focus');if(gallery)return gallery.show(gallery.index);toolbar();return}
+ if(a==='interactive')return Interactive.request();
  if(a==='html'){htmlText=!htmlText;renderPage();return}
  if(['plus','minus','fit'].includes(a)){
   if(note.kind==='md'){scale=scale||parseFloat(getComputedStyle($('body')).fontSize);scale=Math.max(13,Math.min(27,scale+(a==='plus'?1:-1)));$('reader').style.setProperty('--scale',scale+'px')}
@@ -1111,7 +1189,7 @@ $all('dialog').forEach(d=>d.addEventListener('click',e=>{
 }));
 $('text').oninput=()=>{dirty=$('text').value!==note.text.replace(/\r\n?/g,'\n')};
 $('close').onclick=()=>$('dialog').close();
-$('help').onclick=()=>{closePanels();modal('使用轻阅','<p>点阅读区「标注」查看当前版本的记录，选中正文后点「划线」直接保存，或点「写想法」添加备注。原译对照两侧按各自版本保存。补充想法要先预览、再确认保存。左栏可选按文章或按文件，检索正文、标注或我的想法。双引号匹配短语。上下键选结果，回车打开。阅读时搜索不会换文，Esc 恢复查找前的列表。在 Markdown 目录点「从这里续读」，顶栏就会显示「续读」，点击可返回记下的位置。拖动中间的竖线调整两栏宽度，浏览器会记住设置。双击竖线恢复默认。点右上角目录图标查看文中标题、同目录文件和完整路径。专注阅读会收起列表，按 Esc 返回分栏。</p><p>在左栏点条目右侧的「…」，可单独收起文件，或点「平时不显示此目录…」先预览范围。默认包含子目录，取消勾选就只收起本层。要同时选择多个目录，点「分类」旁的筛选按钮，进入「管理平时不显示」→「添加目录」。输入关键词仍能搜到收起的资料，点「平时不显示」可只看这些命中。</p><p>按 ⌘ K 搜索。支持多个关键词，以空格分开。Markdown 和 HTML 支持正文搜索，图片和 PDF 支持文件名与路径。未筛选时，网页目录中的同文版本归到一行。</p><p>点击资料直接阅读。笔记双链和本地附件留在轻阅，外部网站在新标签打开。HTML 默认静态阅读，可切换纯文字。已配置双文件编辑时，打开配套纪要 HTML，点「编辑」修改人员、待办和正文。点「保存」或按 ⌘ S 同步更新原 HTML 和同名 Markdown。PDF 使用浏览器内置阅读器。</p><p>编辑 Markdown 后点击保存或按 ⌘ S。写入前会校验原文版本，在本机「资源库 / Application Support / 轻阅 / 保存前备份」保留原件。未保存的草稿仅在当前页面。</p><p>打开期间约每 20 秒检查目录变化，页面上方可手动刷新。最近打开的路径和旧星标只保留在此浏览器。要在手机阅读，请在「我的星标」连接移动书架。此后在任一台已连接电脑点星，同篇会优先上架中译稿。取消最后一颗星会撤回星标授权，单独开放的目录不受影响。退出服务后双击「打开轻阅」重新启动。</p>')};
+$('help').onclick=()=>{closePanels();modal('使用轻阅','<p>点阅读区「标注」查看当前版本的记录，选中正文后点「划线」直接保存，或点「写想法」添加备注。原译对照两侧按各自版本保存。补充想法要先预览、再确认保存。左栏可选按文章或按文件，检索正文、标注或我的想法。双引号匹配短语。上下键选结果，回车打开。阅读时搜索不会换文，Esc 恢复查找前的列表。在 Markdown 目录点「从这里续读」，顶栏就会显示「续读」，点击可返回记下的位置。拖动中间的竖线调整两栏宽度，浏览器会记住设置。双击竖线恢复默认。点右上角目录图标查看文中标题、同目录文件和完整路径。专注阅读会收起列表，按 Esc 返回分栏。</p><p>在左栏点条目右侧的「…」，可单独收起文件，或点「平时不显示此目录…」先预览范围。默认包含子目录，取消勾选就只收起本层。要同时选择多个目录，点「分类」旁的筛选按钮，进入「管理平时不显示」→「添加目录」。输入关键词仍能搜到收起的资料，点「平时不显示」可只看这些命中。</p><p>按 ⌘ K 搜索。支持多个关键词，以空格分开。Markdown 和 HTML 支持正文搜索，图片和 PDF 支持文件名与路径。未筛选时，网页目录中的同文版本归到一行。</p><p>点击资料直接阅读。笔记双链和本地附件留在轻阅，外部网站在新标签打开。HTML 默认静态阅读，可切换纯文字。可信的单文件演示可点「交互阅读」，确认后在隔离窗口翻页和查看图表。退出后返回原阅读位置。已配置双文件编辑时，打开配套纪要 HTML，点「编辑」修改人员、待办和正文。点「保存」或按 ⌘ S 同步更新原 HTML 和同名 Markdown。PDF 使用浏览器内置阅读器。</p><p>编辑 Markdown 后点击保存或按 ⌘ S。写入前会校验原文版本，在本机「资源库 / Application Support / 轻阅 / 保存前备份」保留原件。未保存的草稿仅在当前页面。</p><p>打开期间约每 20 秒检查目录变化，页面上方可手动刷新。最近打开的路径和旧星标只保留在此浏览器。要在手机阅读，请在「我的星标」连接移动书架。此后在任一台已连接电脑点星，同篇会优先上架中译稿。取消最后一颗星会撤回星标授权，单独开放的目录不受影响。退出服务后双击「打开轻阅」重新启动。</p>')};
 $('exit').onclick=async()=>{
  if(saving||unsent()||Quick.pending()){toast('请先处理未保存的内容。');return}
  const prompt=resident?'暂时停止轻阅？其他页面也会断开。下次登录 Mac 或双击「打开轻阅」会重新启动。':'退出轻阅本地服务？其他轻阅页面也会断开。';

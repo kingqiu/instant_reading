@@ -63,6 +63,22 @@
 <dialog id="settings" aria-label="本机索引与帮助"><div class="line"><h2>本机索引</h2><button class="square" data-close aria-label="关闭"><span data-i="close"></span></button></div>
 <div id="summary">等待连接</div><p id="residentInfo" class="note" hidden></p><div class="settingsFoot"><button id="help" class="btn">使用说明</button><button id="exit" class="btn">退出本地服务</button></div></dialog>
 <dialog id="annotations" aria-labelledby="markHeading"><div class="line"><h2 id="markHeading">阅读标注</h2><button id="markClose" class="square" aria-label="关闭"><span data-i="close"></span></button></div><div id="annotationList"></div></dialog>
+<dialog id="interactiveTrust" aria-labelledby="interactiveHeading" aria-describedby="interactiveInfo">
+ <h2 id="interactiveHeading">信任这份 HTML 并打开交互阅读？</h2>
+ <div class="interactiveFile"><strong id="interactiveName"></strong><span id="interactiveFolder"></span></div>
+ <p id="interactiveInfo">只打开来源可靠的文件。轻阅将在隔离窗口运行此版本的内嵌脚本。可翻页、查看图表，页面内的修改不会写回笔记库。</p>
+ <label><input id="interactiveRemember" type="checkbox">在此浏览器记住这个版本，下次点击时不再询问</label>
+ <div class="interactiveButtons"><button type="button" class="btn" id="interactiveCancel" autofocus>取消</button><button type="button" class="btn primary" id="interactiveStart">信任并打开</button></div>
+</dialog>
+<dialog id="interactiveView" aria-label="交互阅读">
+ <div class="interactiveBar">
+  <strong>交互阅读</strong><span id="interactiveTitle"></span>
+  <small>仅供阅读，修改不保存</small>
+  <button class="btn" id="interactiveForget" hidden>取消信任</button>
+  <button class="btn primary" id="interactiveExit">退出交互</button>
+ </div>
+ <div id="interactiveStage"></div>
+</dialog>
 <dialog id="headerMenu" aria-label="更多阅读操作"></dialog>
 <dialog id="resumeOptions" aria-labelledby="resumeHeading">
   <div class="line"><h2 id="resumeHeading">从哪里继续读</h2><button class="square" data-close aria-label="关闭">×</button></div>

@@ -95,6 +95,53 @@ def ready_asset(store, path):
         stream.close()
         raise
 
+
+# Interactive documents have an opaque origin. Never share a reader credential
+# or the general /media URL with a document that can execute scripts.
+_INTERACTIVE_CSP = (
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "img-src data:; font-src data:; media-src data:; connect-src 'none'; "
+    "object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+)
+
+
+def interactive_bytes(s, path, rev):
+    if not isinstance(path,str) or s.index.data[0].get(path,{}).get('kind')!='html':
+        raise StoreError(404,'只能打开笔记库中已索引的 HTML 文件。')
+    if not isinstance(rev,str) or not re.fullmatch(r'[a-f0-9]{64}',rev):
+        raise StoreError(400,'缺少文件版本，请重新打开。')
+    with s.gate:
+        raw,mime=cloud_read(s.store,path,lambda: s.store.asset(path))
+        if mime!='text/html' or hashlib.sha256(raw).hexdigest()!=rev:
+            raise StoreError(409,'文件已变化，请重新读取并确认新版本。')
+        return raw
+
+
+class InteractiveTickets:
+    # Only metadata lives in memory. Redeem once, then recheck the exact bytes.
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.pending={}
+
+    def issue(self,path,rev):
+        with self.lock:
+            now=time.monotonic()
+            self.pending={k:v for k,v in self.pending.items() if v[0]>now}
+            if len(self.pending)>=32:
+                raise StoreError(429,'打开次数过多，请稍后再试。')
+            url='/interactive/'+secrets.token_urlsafe(32)
+            self.pending[url]=(now+30,path,rev)
+            return url
+
+    def take(self,url):
+        with self.lock:
+            item=self.pending.pop(url,None)
+        if not item or item[0]<=time.monotonic():
+            raise StoreError(403,'本次打开已过期，请退出后重试。')
+        return item[1:]
+
+
 class Local(ThreadingHTTPServer):
     request_queue_size=32
     def __init__(self,store,port,*,resident=False):
@@ -113,6 +160,7 @@ class Local(ThreadingHTTPServer):
             mac=hmac.digest(self.seed,self.nonce.encode('ascii'),'sha256')
             self.token=base64.urlsafe_b64encode(mac).decode('ascii').rstrip('=')
         self.media=secrets.token_urlsafe(32)
+        self.interactive=InteractiveTickets()
         self.boot=self.origin+'/#key='+self.token
         self.last_use=time.monotonic()
         self.gate=threading.BoundedSemaphore(3)
@@ -190,6 +238,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(f.read_bytes(),mimetypes.guess_type(f.name)[0] or 'text/plain')
             if url.path=='/challenge' and s.resident:
                 return self.result({'nonce':s.nonce})
+            if url.path.startswith('/interactive/'):
+                if (self.command!='GET' or url.query or self.headers.get('Sec-Fetch-Dest')!='iframe'
+                        or self.headers.get('Sec-Fetch-Site')!='same-origin'):
+                    raise StoreError(403,'请从轻阅的交互阅读入口打开。')
+                path,rev=s.interactive.take(url.path)
+                raw=interactive_bytes(s,path,rev)
+                self.headers_for(len(raw),'text/html; charset=utf-8',csp=_INTERACTIVE_CSP,
+                    extra={'Permissions-Policy':'camera=(), microphone=(), geolocation=(), display-capture=(), clipboard-read=(), clipboard-write=(), fullscreen=(), payment=()',
+                           'X-DNS-Prefetch-Control':'off'})
+                self.wfile.write(raw)
+                return
             if url.path=='/media':
                 args={k:v[0] for k,v in parse_qs(url.query).items()}
                 if not secrets.compare_digest(args.get('key',''),s.media):raise StoreError(403,'无访问权限。')
@@ -239,6 +298,10 @@ class Handler(BaseHTTPRequestHandler):
                 result['state']['visibilityRevision']=revision
                 if warning:result['visibilityWarning']=warning
                 return self.result(result)
+        if action=='/interactive-open':
+            rev=a.get('rev')
+            interactive_bytes(s,p,rev)
+            return self.result({'url':s.interactive.issue(p,rev)})
         if action=='/annotation-text':
             if idx.data[0].get(p,{}).get('kind')!='html':raise StoreError(404,'网页不可用。')
             raw=cloud_read(s.store,p,lambda: s.store.asset(p))[0]
