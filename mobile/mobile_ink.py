@@ -17,7 +17,7 @@ LIMIT = 24 << 20
 MAX_MARKS = 1500
 MAX_OUTBOX = 400
 FIELDS = {
-    'list': set(), 'shelf': {'entry'}, 'idea': {'mark','seal'}, 'create': {'event','start','end'},
+    'receipt': {'event'}, 'list': set(), 'shelf': {'entry'}, 'idea': {'mark','seal'}, 'create': {'event','start','end'},
     'append': {'event','mark','seal','value'}, 'remove': {'event','mark','seal'},
     'undo': {'event','creation'}, 'dismiss': {'notice'}
 }
@@ -235,6 +235,12 @@ class InkShelf:
         code,body=self.books[book]
         text=self.text(book)
         page=self.pages.get(code,fresh())
+        if op=='receipt':
+            require(hex_id(args['event'],32))
+            old=page['receipts'].get(args['event'])
+            if not old or old.get('owner')!=uid or old['op'] not in ('create','duplicate'):
+                return dict(received=False)
+            return self.summary(text,page,received=True,duplicate=old['op']=='duplicate',mark=old['mark'])
         if op in ('list','shelf'):
             if op=='shelf':
                 require(args['entry'] in ('star','resume'))

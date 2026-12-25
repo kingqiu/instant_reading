@@ -1,7 +1,7 @@
 'use strict';
 
-// A short-lived projection, never a browser database. Only pending actions
-// survive a foreground change, and only for the original approval and book.
+// Thoughts and editing proofs stay in memory. The offline store accepts
+// only the current edition's ranges, dot indicators and new line events.
 function createInk() {
   const content=$('content'), sheet=$('inkSheet'), panel=$('inkPanel'), button=$('underline');
   let epoch='', active=null, queue=[], flight=null, retry, undo, undoTimer, pressed, deferred;
@@ -61,7 +61,30 @@ function createInk() {
     for(const row of rows)panel.append(action(quote(row),'inkChoice',()=>detail(row)));
   }
   async function detail(row) {
+    if(row.saved){
+      present('本机划线');
+      panel.append(el('blockquote','',quote(row)));
+      if(!row.sent)panel.append(action('撤销本机划线','inkRemove',async()=>{
+        dismiss();await offline.unsend(book,row.mark);failed(row.mark);
+      }));
+      else panel.append(el('p','inkWarning','等待主机确认后才能取消。'));
+      return;
+    }
     if(row.pending){flash();return}
+    if(offline?.local){
+      present('划线');
+      panel.append(el('blockquote','',quote(row)),el('p','inkWarning','连接书架后可以查看、补写想法或取消旧线。'));
+      return;
+    }
+    if(!row.seal){
+      const parent=active;
+      await refresh();
+      if(active!==parent)return;
+      const server=active.lines.find(m=>m.mark===row.mark);
+      if(server?.seal)return detail(server);
+      toast('正在核对划线，请稍后点线。');
+      return;
+    }
     const ticket=present('划线');
     const q=el('blockquote','',quote(row));
     panel.append(q);
@@ -166,10 +189,19 @@ function createInk() {
     undo={...scope(),creation:event,until:Date.now()+10000};
     clearTimeout(undoTimer);
     undoTimer=setTimeout(()=>{undo=null;flash()},10000);
-    enqueue({op:'create',...pos,event});
+    if(offline?.active&&book.offline){
+      $('inkFlash').hidden=false;
+      $('inkState').textContent='正在存到本机';
+      const selected=book, grant=epoch;
+      offline.addLine(book,{...pos,event}).then(result=>{
+        if(result==='online'&&active&&book===selected&&grant===epoch&&!offline.local)
+          enqueue({op:'create',...pos,event});
+      });
+    }else enqueue({op:'create',...pos,event});
   };
   function allRows() {
     const rows=new Map(active.lines.map(m=>[m.mark,m]));
+    for(const q of offline?.pending(book)||[])if(!rows.has(q.mark))rows.set(q.mark,q);
     for(const q of queue.filter(here)){
       if(q.op==='remove'||q.op==='undo')rows.delete(q.mark||q.creation);
       else if(q.op==='create')rows.set(q.event,{...q,mark:q.event,pending:true});
@@ -232,13 +264,18 @@ function createInk() {
   function flash() {
     const offer=!!(undo&&here(undo)&&Date.now()<undo.until);
     $('undoInk').hidden=!offer;
-    $('inkFlash').hidden=!offer&&!queue.length||!epoch;
-    $('inkState').textContent=queue.length?'待保存，请勿关闭页面':offer?'已划线':'';
+    const pending=active&&offline?.pending(book)||[];
+    const unsent=pending.some(q=>q.mark===undo?.creation);
+    if(unsent&&pending.find(q=>q.mark===undo?.creation)?.sent)$('undoInk').hidden=true;
+    $('inkFlash').hidden=(!offer&&!queue.length&&!pending.length)||!epoch;
+    $('inkState').textContent=queue.length?'待保存，请勿关闭页面':pending.length?'已存本机，待送达':offer?'已划线':'';
   }
-  $('undoInk').onclick=()=>{
+  $('undoInk').onclick=async()=>{
     if(!undo||!here(undo))return;
     const creation=undo.creation;
     undo=null;
+    if(offline?.active&&await offline.unsend(book,creation)){flash();return}
+    if(offline?.local){toast('已送达的线请连回书架后取消');flash();return}
     // Deliver the cancellation even if the original response is missing.
     queue=queue.filter(q=>q.event!==creation);
     if(flight?.event===creation)flight=null;
@@ -262,6 +299,7 @@ function createInk() {
     if(result.rev!==active.rev){
       active.rev=result.rev;
       active.lines=result.lines;
+      offline?.lines(book,result);
       if(undo&&here(undo)&&!allRows().some(r=>r.mark===undo.creation&&!r.hasIdea))undo=null;
       paint();
       flash();
@@ -273,7 +311,7 @@ function createInk() {
     }
   }
   async function drain() {
-    if(!epoch||flight||!queue.length||suspended||document.hidden)return;
+    if(offline?.local||!epoch||flight||!queue.length||suspended||document.hidden)return;
     const q=queue[0], attempt={event:q.event};
     // A pagehide abort may settle after a pageshow retry of the same
     // operation. Only this specific attempt may consume a response.
@@ -322,7 +360,7 @@ function createInk() {
   async function refresh() {
     // A poll must not invalidate an earlier, still-pending read. A write,
     // a change of edition or a change of grant must still invalidate it.
-    if(!active||active.loading||queue.some(here)||!epoch||suspended)return;
+    if(offline?.local||!active||active.loading||queue.some(here)||!epoch||suspended)return;
     const current=active, seq=++current.seq;
     current.loading=true;
     let result;
@@ -388,5 +426,22 @@ function createInk() {
     }
     paint();flash();refresh();
   }
-  return {open,close,seal,authorize,ready,get markedEdition(){return active?.prior},get epoch(){return epoch},get waiting(){return queue.length>0}};
+  function failed(event) {
+    if(undo?.creation===event)undo=null;
+    paint();flash();
+  }
+  function received(event,result) {
+    if(!active)return;
+    active.seq++;
+    update(result);
+    const mine=undo?.creation===event;
+    if(result.duplicate&&mine)undo=null;
+    paint();flash();
+    if(result.duplicate&&mine&&!result.received&&!sheet.open){
+      const row=result.lines.find(m=>m.mark===result.mark);
+      if(row)detail(row);
+    }
+  }
+  function repaint(){paint();flash()}
+  return {open,close,seal,authorize,ready,refresh,received,repaint,failed,get markedEdition(){return active?.prior},get epoch(){return epoch},get waiting(){return queue.length>0}};
 }

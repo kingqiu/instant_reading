@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 
+import offline_access
 from catalog import _selection
 from reading_points import changes, valid_order
 from transport import REMEMBER_DAYS, Refusal, encode, receive_packet, require, send_packet
@@ -190,6 +191,8 @@ class Cabinet:
                     raise ValueError("noncanonical state")
                 self.data = upgrade(saved)
                 check_state(self.data)
+            self.original_browsers = offline_access.original_browsers(self)
+            self.notice_key = offline_access.notice_key(self)
         except BaseException:
             self.close()
             raise
@@ -358,7 +361,8 @@ class Broker:
         require(not self.store.failed.is_set(), 503, "storage")
         # A phone can be removed while a request waits behind an admin action.
         # Recheck the exact saved browser again at the durable operation.
-        if "actor" in packet:
+        authorized_actor = "actor" in packet
+        if authorized_actor:
             packet=dict(packet)
             grant,uid,proof=packet.pop("actor")
             row=data["records"].get(uid)
@@ -370,8 +374,17 @@ class Broker:
         if packet.keys() == {"fetch","key","revision"}:
             snapshot = self.store.published
             require(snapshot and data["enabled"] and snapshot.revision == packet["revision"],404,"missing")
-            value=snapshot.fetch(packet["fetch"],packet["key"])
-            if packet["fetch"]=="book":
+            if packet["fetch"] == "offline":
+                require(authorized_actor, 403, "changed")
+                return offline_access.available(snapshot, packet["key"], data)
+            if packet["fetch"] == "offline-book":
+                require(authorized_actor, 403, "changed")
+                which, known = packet["key"]
+                value = snapshot.fetch("book", which)
+                value = dict(book=offline_access.detail(snapshot, value["book"], known))
+            else:
+                value=snapshot.fetch(packet["fetch"],packet["key"])
+            if packet["fetch"] in ("book","offline-book"):
                 book=value["book"]
                 saved=data.get("folderPoints",{}).get(book["id"])
                 if saved and saved["version"]==book["version"] and saved["position"]<book["count"]:
@@ -438,7 +451,17 @@ class Broker:
             return dict(id=found, browser=token, name=records[found]["name"])
         require(row and not locked, 401, "unauthorized")
         if op=="ink-access" and not args:
-            return dict(epoch=self.store.ink.access(uid))
+            epoch = self.store.ink.access(uid) if hasattr(self.store, "ink") else ""
+            scope = offline_access.browser_id(uid, row)
+            view = self.store.published
+            stars = getattr(view, "stars", None)
+            directory = getattr(view, "directory", view)
+            pending = bool((data.get("starTable") and not (stars and stars.vault)) or
+                           (data.get("publication") and not directory))
+            return dict(epoch=epoch, offline=dict(scope=scope, default=scope in self.store.original_browsers,
+                        notice=offline_access.notice(self.store, scope), pending=pending,
+                        writer=data["writers"].get(uid,{}).get("epoch","") if pending else "",
+                        published=bool(getattr(getattr(self.store,"ink",None),"vault",None))))
         if op=="ink":
             return self.store.ink.phone(uid,args)
         if op == "lock" and not args:

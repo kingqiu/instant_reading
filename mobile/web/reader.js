@@ -42,6 +42,8 @@ let shelf = [], position = 0, openedRev = 0, conflict = null;
 let listSeq = 0, bookSeq = 0;
 let suspended = document.hidden;
 const ink = permanent ? createInk() : null;
+const offline = permanent && typeof createOffline==='function' ? createOffline() : null;
+$('localManage').hidden=!offline;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -75,6 +77,7 @@ function gate(state, data = {}) {
 }
 
 function closeBook() {
+  offline?.close();
   ink?.close();
   clearTimeout(readingTimer);
   movedByUser=manualPoint=false;
@@ -99,6 +102,7 @@ function closeBook() {
 
 // 切到后台即清除正文和面板。只在内存中保留定位标识和待确认操作。
 function seal(reason, remember = false) {
+  offline?.conceal();
   ink?.seal(remember);
   session.abort();
   session = new AbortController();
@@ -136,6 +140,7 @@ function schedule(delay) {
 async function post(endpoint, body = {}) {
   const scope = session;
   if (suspended || document.hidden) return null;
+  if(offline?.local && endpoint==='ink')return {error:'retry'};
   if(continuity && (endpoint==='progress'||endpoint==='book'))body={...body,continuity};
   const sent=performance.now();
   const request = new AbortController();
@@ -148,6 +153,13 @@ async function post(endpoint, body = {}) {
       headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
       signal:request.signal
     });
+    if ([401,403].includes(response.status) && scope===session && offline?.active &&
+        !['ink','unlock-start','unlock-finish','lock','logout'].includes(endpoint)) {
+      seal('checking');
+      await offline.reject('checking');
+      schedule(500);
+      return null;
+    }
     const data = await response.json();
     if (scope !== session || document.hidden || suspended) return null;
     if (permanent && response.ok && Number.isSafeInteger(data.readingRev)) {
@@ -171,7 +183,7 @@ async function post(endpoint, body = {}) {
     }
     if (response.status >= 500) throw new Error();
     if (!response.ok) return {error:data.error || 'failed', progress:data.progress};
-    if (data.revision != null && revision != null && data.revision !== revision && endpoint !== 'status') {
+    if (data.revision != null && revision != null && data.revision !== revision && endpoint !== 'status' && endpoint !== 'offline') {
       if(starShelf){ schedule(0); return null; }
       seal('checking');
       schedule(0);
@@ -180,9 +192,9 @@ async function post(endpoint, body = {}) {
     return data;
   } catch {
     if (endpoint==='ink' && scope===session && !document.hidden && !suspended) return {error:'retry'};
-    if (scope === session) {
-      seal('offline', true);
-      schedule(4000);
+    if (scope === session && !suspended) {
+      if(offline) await offline.lost(endpoint==='status');
+      else {seal('offline', true); schedule(4000)}
     }
     return null;
   } finally {
@@ -191,11 +203,20 @@ async function post(endpoint, body = {}) {
   }
 }
 
-async function check() {
+let checking=null;
+function check(){
+  if(checking?.scope===session)return checking.promise;
+  const run=checking={scope:session};
+  run.promise=verify().catch(()=>{if(!suspended)schedule(2500)}).finally(()=>{if(checking===run)checking=null});
+  return run.promise;
+}
+async function verify() {
   clearTimeout(pulseTimer);
+  if(offline&&!await offline.beforeStatus())return;
   const data = await post('status');
   if (!data) return;
   if (data.state === 'ready') {
+    if(offline&&!await offline.authorize(data)){schedule(2000);return}
     const identity=data.continuity??null;
     if(continuity!==identity && !$('library').hidden)seal('checking');
     continuity=identity;
@@ -209,7 +230,8 @@ async function check() {
         : '请保留此浏览器的网站数据。清除后可能需要重新配对。';
       if (data.first) $('pairedTip').hidden = false;
     }
-    if (data.revision!==revision && starShelf && data.stars && !$('library').hidden &&
+    if (data.revision!==revision && ((starShelf && data.stars)||
+        (offline?.active && starShelf===!!data.stars)) && !$('library').hidden &&
         $('device').textContent===(data.device||'')) {
       // Update only the shelf. A still-authorized reader may finish this
       // edition without losing its current DOM, selection or scroll position.
@@ -222,7 +244,8 @@ async function check() {
       shelf=snapshot.books;
       if(book){
         const current=findBook(book);
-        const revised=!current&&book.starred&&shelf.find(b=>b.starred&&b.id===book.id);
+        const revised=!current&&(book.onlineReplacement&&findBook(book.onlineReplacement)?
+          book.onlineReplacement:book.starred&&shelf.find(b=>b.starred&&b.id===book.id));
         if(revised){
           ink?.close(true);
           // Same verified file, updated in place. Keep the current rendering
@@ -275,36 +298,42 @@ async function check() {
       updateProgress(data.progress);
     }
     ink?.ready(data.ink||'');
+    offline?.checked();
     schedule(5000);
     return;
   }
   if (revision !== null || restore) seal('checking');
+  await offline?.reject(data.state);
   const state = Object.hasOwn(gates, data.state) ? data.state : 'offline';
   if (!(state === 'unpaired' && ['denied','expired','revoked'].includes($('gate').dataset.state))) gate(state, data);
   schedule(state === 'pending' ? 1200 : 5000);
 }
 
-function wake() {
+async function wake() {
   suspended = document.hidden;
+  offline?.invalidate();
   seal(navigator.onLine ? 'checking' : 'offline', true);
-  if (!suspended && navigator.onLine) check();
+  const scope=session;
+  try{await offline?.boot()}catch{gate('offline')}
+  if(scope===session && !suspended && navigator.onLine)check();
 }
 
 function hide() {
   // seal() cancels requests in flight. Send the latest real gesture once
   // more with its original sequence, so a second delivery is harmless.
   const pendingMovement = (movedByUser && gesture) || writing?.event;
-  if (!suspended && continuity && book && pendingMovement) {
+  if (!suspended && !offline?.local && continuity && book && pendingMovement) {
     fetch('/api/progress',{method:'POST',credentials:'same-origin',cache:'no-store',
       keepalive:true,redirect:'error',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({id:book.id,version:book.version,continuity,...pendingMovement})}).catch(()=>{});
   }
   suspended = true;
+  offline?.invalidate();
   seal('checking', true);
 }
 
-window.addEventListener('offline', () => seal('offline', true));
-window.addEventListener('online', wake);
+window.addEventListener('offline', () => offline ? offline.lost() : seal('offline', true));
+window.addEventListener('online', () => offline?.local ? check() : wake());
 window.addEventListener('pagehide', hide);
 window.addEventListener('pageshow', e => { if (e.persisted) wake(); });
 document.addEventListener('visibilitychange', () => document.hidden ? hide() : wake());
@@ -335,14 +364,20 @@ $('request').onsubmit = async event => {
 };
 
 $('logout').onclick = $('cancel').onclick = async () => {
+  if(offline?.active){
+    if(await offline.leave())return check();
+    return;
+  }
   seal('checking');
   const data = await post('logout');
-  if (data) check();
+  if(data)check();
 };
 
 $('dismissTip').onclick = () => { $('pairedTip').hidden = true; };
 $('pairOptions').onclick = () => {
   $('forget').textContent = '退出配对';
+  if(offline?.active)$('forgetNote').textContent='退出将清空本机副本'+
+    (offline.count?'和 '+offline.count+' 条未送达或待核对的划线':'')+'，需在 Mac 上重新批准。';
   $('trustSheet').showModal();
 };
 $('done').onclick = () => $('trustSheet').close();
@@ -352,6 +387,7 @@ $('forget').onclick = () => {
 };
 $('lockNow').onclick = async () => {
   seal('checking');
+  if(offline?.active){await offline.stop('lock');return check()}
   if (await post('lock')) check();
 };
 
@@ -418,6 +454,7 @@ function at(item, pos) {
 function metadata(item) {
   const details = [item.label || format[item.kind]];
   if (item.section) details.unshift(item.section);
+  if (item.localLabel) details.push(item.localLabel);
   if (item.kind === 'pdf') details.push(item.count + ' 页');
   if (item.kind === 'gallery') details.push(item.count + ' 张');
   return details.join(' · ');
@@ -493,7 +530,7 @@ function renderRows(items) {
 
 async function list(q,snapshot=null) {
   const seq = ++listSeq;
-  const data = (!q&&snapshot) || await post('library', {q});
+  const data = (!q&&snapshot) || (offline?.local ? await offline.library(q) : await post('library',{q}));
   if (!data || seq !== listSeq || q !== $('search').value.trim()) return;
   if (data.error) {
     $('books').replaceChildren(el('p','empty','暂时无法加载书架，请刷新重试。'));
@@ -512,7 +549,7 @@ async function list(q,snapshot=null) {
   $('directories').setAttribute('aria-pressed',String(directoryTab));
   const items=data.books.filter(item=>belongs(item)&&(!item.section||!filter.value||item.section===filter.value));
   updateProgress(data.progress);
-  $('shelfTitle').textContent = q ? '搜索结果' : starShelf ? directoryTab?'已开放目录':'我的星标' : '我的书架';
+  $('shelfTitle').textContent = q ? '搜索结果' : offline?.local ? '本机离线' : starShelf ? directoryTab?'已开放目录':'我的星标' : '我的书架';
   $('total').textContent = items.length + ' 份';
   renderRows(items);
   $('books').scrollTop = 0;
@@ -525,7 +562,7 @@ async function list(q,snapshot=null) {
     $('begin').textContent = '开始阅读';
   } else {
     const title = q ? '没有找到相关资料' : '书架还是空的';
-    const empty=starShelf&&!directoryTab?'在电脑轻阅中点星，文章就会出现在这里。':'请先在 Mac 管理页发布资料。';
+    const empty=offline?.local?'连回书架后，打开的文章会自动保留在本机。':starShelf&&!directoryTab?'在电脑轻阅中点星，文章就会出现在这里。':'请先在 Mac 管理页发布资料。';
     $('books').append(el('p','empty',q ? '没有找到相关资料，换个词试试。' : empty));
     $('invitation').textContent = title;
     $('intro').textContent = q ? '试试其他标题或正文关键词。' : empty;
@@ -560,7 +597,7 @@ $('search').oninput = event => {
   $('resume').hidden = true;
   if (!event.isComposing) searchTimer = setTimeout(() => list($('search').value.trim()), 170);
 };
-$('refresh').onclick = () => list($('search').value.trim());
+$('refresh').onclick = () => offline?.local ? check() : list($('search').value.trim());
 $('back').onclick = async () => {
   const last=book;
   await flushReading();
@@ -571,7 +608,8 @@ $('back').onclick = async () => {
 
 function figure(media) {
   const frame = el('figure');
-  frame.append(image(media.url, media.caption || '配图'));
+  if(media.hash&&offline)offline.draw(frame,media);
+  else frame.append(image(media.url, media.caption || '配图'));
   if (media.caption) frame.append(el('figcaption','',media.caption));
   return frame;
 }
@@ -716,6 +754,7 @@ function rememberReading(){
       ($('save').disabled&&!savingPoint))return;
   movedByUser=true;
   gesture=sharedReading?movement(position):null;
+  if(gesture)offline?.remember(book,gesture);
   clearTimeout(readingTimer);
   readingTimer=setTimeout(flushReading,sharedReading?460:1300)
 }
@@ -752,8 +791,9 @@ async function openBook(item,{start,originalRev,pending=null,entry=null}={}) {
   }
   const inkEpoch=ink?.epoch;
   const chooseEdition=entry&&inkEpoch&&item.starred&&item.editions?.length;
-  const data = await post('book', {id:item.id, version:item.version, ...(inkEpoch ? {inkEpoch} : {}),
-    ...(chooseEdition ? {inkEntry:entry} : {})});
+  const args={id:item.id, version:item.version, ...(inkEpoch ? {inkEpoch} : {}),
+    ...(chooseEdition ? {inkEntry:entry} : {})};
+  const data=offline ? await offline.open(args,item) : await post('book',args);
   if (!data || seq !== bookSeq) return;
   if (data.error) {
     toast('这份资料暂时无法打开，请刷新书架。');
@@ -777,12 +817,13 @@ async function openBook(item,{start,originalRev,pending=null,entry=null}={}) {
   $('pdfPage').hidden = book.kind !== 'pdf' || usePageImages();
   $('chapter').hidden = !['md','html'].includes(book.kind);
   document.body.classList.add('reading');
+  offline?.opened(data);
   if (!$('chapter').hidden) article();
   ink?.open(inkEpoch===ink.epoch ? data.underlines : null);
   $('content').focus({preventScroll:true});
   locate(start ?? book.start ?? 0, true);
-  // No text, cookies or drafts go to local storage. Reuse only the exact
-  // edition that the freshly authenticated shelf and book requests approved.
+  if(data.fromDisk&&!offline.local)ink?.refresh();
+  // In-memory gestures still belong to their original online continuity.
   if(!pending||!same(pending,book)||pending.continuity!==continuity)return;
   if(sharedReading){
     const event=pending.gesture||pending.writing?.event;
@@ -815,8 +856,13 @@ async function save(pos, rev, automatic=false, event=null) {
 
 async function writeProgress(pos, rev, automatic, event) {
   const active = book;
+  if(offline?.local){
+    if(!automatic)toast(offline.entryFor(book)?'已记住本机位置':'这份资料未存到本机');
+    return;
+  }
   $('save').disabled = true;
   const data = await post('progress', {id:book.id, version:book.version, position:pos, rev,...event});
+  await offline?.acknowledge(active,event,data);
   if (active !== book) return;
   if(!data){$('save').disabled=false;return}
   if (!event && data.error === 'conflict') {
@@ -846,6 +892,7 @@ $('save').onclick = () => {
     clearTimeout(readingTimer);
     gesture=null;
     const event=movement(position);
+    offline?.remember(book,event);
     save(position,event.rev,false,event);
     return
   }

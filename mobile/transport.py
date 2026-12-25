@@ -1,4 +1,6 @@
 """Small loopback-only HTTP and framed JSON transports for the 4B rehearsal."""
+import base64
+import hashlib
 import http.server
 import ipaddress
 import json
@@ -63,12 +65,30 @@ def receive_packet(sock, maximum=MAX_MESSAGE):
     return json.loads(exact(size))
 
 
+def reader_headers(worker=False, frame=False):
+    # The synthesized shell response must be as restrictive as its HTTPS original.
+    return {
+        "Cache-Control": "private, no-store, max-age=0",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+        "X-Frame-Options": "SAMEORIGIN" if frame else "DENY",
+        "Content-Security-Policy":
+            "default-src 'none'; base-uri 'none'; form-action 'none'; "
+            "script-src 'self'; style-src 'self'; connect-src 'self'; worker-src " +
+            ("'self'" if worker else "'none'") +
+            "; img-src 'self' data:; frame-src 'self'; object-src 'self'; frame-ancestors " +
+            ("'self'" if frame else "'none'")
+    }
+
+
 def assets(role, permanent=False):
     web = BASE / "web"
     html = (web / (role + ".html")).read_text(encoding="utf-8")
     if permanent:
         html = html.replace('<html lang="zh-Hans">', '<html lang="zh-Hans" data-edition="4C">')
-        html = html.replace('4B 试运行 · 虚拟资料', '4C 常驻版 R9').replace('4B 试运行', '4C 常驻版 R9')
+        html = html.replace('4B 试运行 · 虚拟资料', '4C 常驻版 R9.3').replace('4B 试运行', '4C 常驻版 R9.3')
         html = html.replace('打开轻阅4B.command', '打开轻阅4C.command')
         html = html.replace('只发布选中的虚拟资料，未连接正式笔记库。','连接电脑后，点星的资料会自动加入手机。也可以单独开放目录。')
         html = html.replace('过期后可在终端输入 r 并回车获取新码', '过期后可重新双击获取新码')
@@ -79,7 +99,7 @@ def assets(role, permanent=False):
                               '  <link rel="stylesheet" href="/stars.css"><script src="/stars.js" defer></script>\n'
                               '  <script src="/folders.js" defer></script>\n</head>')
         else:
-            html=html.replace('<script defer src="/reader.js">','<script defer src="/ink.js"></script><script defer src="/reader.js">')
+            html=html.replace('<script defer src="/reader.js">','<script defer src="/ink.js"></script><script defer src="/offline.js"></script><script defer src="/reader.js">')
             html=html.replace('仅供本机试读 · 虚拟资料','仅限已授权的设备和浏览器')
     files = {
         "/": ("text/html; charset=utf-8", html.encode()),
@@ -88,7 +108,16 @@ def assets(role, permanent=False):
         "/lake.svg": ("image/svg+xml", (BASE.parent / "web/lake.svg").read_bytes()),
     }
     if permanent and role=="reader":
-        files["/ink.js"]=("text/javascript; charset=utf-8",(web/"ink.js").read_bytes())
+        javascript = "text/javascript; charset=utf-8"
+        for name in ("ink.js", "offline.js"):
+            files["/" + name] = (javascript, (web / name).read_bytes())
+        # The worker is specific to this complete build, not just the release
+        # name. Never serve a partially updated shell after an interrupted install.
+        manifest = {k:dict(sha=hashlib.sha256(v[1]).hexdigest(),mime=v[0],
+                           data=base64.b64encode(v[1]).decode('ascii')) for k,v in files.items()}
+        worker = (web / "reader-sw.js").read_bytes()
+        files["/reader-sw.js"]=(javascript,worker.replace(b"/*QY_ASSETS*/{}",encode(manifest))
+                                  .replace(b"/*QY_HEADERS*/{}",encode(reader_headers(True))))
     if permanent and role=="admin":
         files["/stars.js"]=("text/javascript; charset=utf-8",(web/"stars.js").read_bytes())
         files["/stars.css"]=("text/css; charset=utf-8",(web/"stars.css").read_bytes())
@@ -175,18 +204,10 @@ class Request(http.server.BaseHTTPRequestHandler):
         self.send_response_only(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(end - start))
-        self.send_header("Cache-Control", "private, no-store, max-age=0")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-        framing = "'self'" if valid else "'none'"
-        self.send_header("Content-Security-Policy",
-                         "default-src 'none'; base-uri 'none'; form-action 'none'; "
-                         "script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'none'; "
-                         "img-src 'self' data:; frame-src 'self'; object-src 'self'; "
-                         "frame-ancestors " + framing)
-        self.send_header("X-Frame-Options", "SAMEORIGIN" if valid else "DENY")
+        worker = bool(self.link and self.server.permanent and self.server.role == "reader"
+                      and self.path == "/" and status == 200)
+        for field, value in reader_headers(worker, bool(valid)).items():
+            self.send_header(field, value)
         if valid:
             self.send_header("Accept-Ranges", "bytes")
             if mime == "application/pdf":

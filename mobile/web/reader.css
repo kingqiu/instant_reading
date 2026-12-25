@@ -233,3 +233,23 @@ footer { border-top:1px solid var(--line); padding-bottom:max(7px,env(safe-area-
 @media(max-width:650px) {
   #inkSheet { margin:auto auto max(10px,env(safe-area-inset-bottom)) }
 }
+
+/* The saved state uses the format slot on compact screens. */
+#localStatus { max-width:9em; padding:0 7px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:13px; background:var(--faint) }
+#localStatus:not([hidden]) + #format { display:none }
+#localSheet { width:min(430px,94vw); max-height:85dvh; border:0; border-radius:16px; padding:19px; color:var(--ink) }
+#localSheet::backdrop { background:#122b2359 }
+#localSheet header, .localRow { display:flex; gap:8px; align-items:center; justify-content:space-between }
+#localSheet h2 { font-size:20px; margin:0 }
+#localSheet p { font-size:14px; color:var(--muted); margin:10px 0 }
+#localUsage { color:var(--acc); font-size:14px }
+#localManage, #localClear { background:var(--tint); padding:0 12px }
+.localRow { flex-wrap:wrap; border-top:1px solid var(--line); padding:12px 0 }
+.localRow div { flex:1; min-width:0 }
+.localRow small { display:block; color:var(--muted) }
+.localRow .review { flex-basis:100%; white-space:pre-wrap; background:var(--faint); padding:10px }
+.localMissing { display:block; padding:12px; color:var(--muted); text-align:center; font-size:14px; background:var(--faint) }
+@media(max-width:400px) {
+  .tools #otherEdition, .tools #localStatus { padding-inline:5px; font-size:12px }
+  .tools #localStatus { max-width:7em }
+}

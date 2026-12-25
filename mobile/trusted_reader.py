@@ -14,6 +14,7 @@ class TrustedReader(Reader):
         super().__init__()
         self.broker = broker
         self.actor = None
+        self.known_blocks = None
         self.broker.settimeout(6)
         self.passkeys = False
         self.directory = False
@@ -111,11 +112,14 @@ class TrustedReader(Reader):
         if result["state"] == "ready":
             result["continuity"] = self.continuity(link,d)
             result["remembered"] = True
+            access=self.rpc(grant=link["grant"],action="ink-access",proof=claim["browser"] if first else proof,
+                            args={})
+            if self.directory or access.get("offline",{}).get("pending"):
+                result["offline"]=access["offline"]
             if self.directory:
                 result["serverTime"]=int(time.time()*1000)
                 result["readingRev"]=self.counter
-                epoch=self.rpc(grant=link["grant"],action="ink-access",proof=claim["browser"] if first else proof,
-                               args={})["epoch"]
+                epoch=access["epoch"]
                 if epoch:
                     result["ink"]=epoch
             result["first"] = first
@@ -154,6 +158,9 @@ class TrustedReader(Reader):
     def detail(self,book):
         if not self.directory:
             return super().detail(book)
+        if self.known_blocks is not None:
+            return self.rpc(fetch="offline-book",key=[book["id"],self.known_blocks],
+                            revision=self.revision)["book"]
         return self.rpc(fetch="book",key=book["id"],revision=self.revision)["book"]
 
     def media(self, path, token, *, link=None, proof=""):
@@ -219,6 +226,21 @@ class TrustedReader(Reader):
                     d["passkey"] = True
                 return result, None
             with_ink = path == "/api/book" and "inkEpoch" in args
+            offline_book = path == "/api/book" and "knownBlocks" in args
+            if path == "/api/offline" or offline_book:
+                self.require_access(key)
+                require(self.directory and self.authorized_link(link) and d and d.get("proof")==digest(proof)
+                        and args.get("continuity")==self.continuity(link,d),403,"changed")
+            if path == "/api/offline":
+                require(args.keys()=={"sources","continuity"})
+                result=self.rpc(fetch="offline",key=args["sources"],revision=self.revision,
+                                actor=[link["grant"],d["id"],proof])
+                return dict(result,revision=self.revision),None
+            if offline_book:
+                args=dict(args)
+                known=args.pop("knownBlocks")
+                require(type(known) is list and len(known)<=8 and
+                        all(type(i) is str and len(i)==64 for i in known))
             if path=="/api/ink" or with_ink:
                 self.require_access(key)
                 require(self.directory and self.authorized_link(link) and d and d.get("proof")==digest(proof)
@@ -259,6 +281,7 @@ class TrustedReader(Reader):
             # RPC and the cleanup, including exception paths.
             self.require_access(key)
             self.actor=[link["grant"],d["id"],proof]
+            self.known_blocks=known if offline_book else None
             try:
                 # Resolve both the requested and the selected edition in this
                 # publication. Only the controller can choose a different ID.
@@ -290,3 +313,4 @@ class TrustedReader(Reader):
                 return result,cookie
             finally:
                 self.actor=None
+                self.known_blocks=None

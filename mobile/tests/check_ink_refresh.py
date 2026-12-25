@@ -15,7 +15,7 @@ from test_rehearsal import fingerprint
 def check(page, pair):
     errors=[]
     types={'/':'text/html; charset=utf-8','/reader.css':'text/css','/reader.js':'text/javascript',
-           '/ink.js':'text/javascript','/lake.svg':'image/svg+xml'}
+           '/ink.js':'text/javascript','/offline.js':'text/javascript','/lake.svg':'image/svg+xml'}
     def serve(route):
         request=route.request
         url=urlsplit(request.url)

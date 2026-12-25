@@ -421,10 +421,17 @@ class Incoming(socketserver.BaseRequestHandler):
                 port=self.server.phone
                 first=f'PROXY {kind} {src} {dst} {sport} {port}\r\n'.encode('ascii')
                 return self.forward(first,port)
+            # A removed phone cannot reach the reader. It can only collect a
+            # positive erasure notice for its own previously issued receipt.
+            # No cookies, resource paths, reader methods or desktop fallback.
+            request = f.readline(128)
+            if request == b'POST /offline-withdrawal HTTP/1.1\r\n':
+                if current and str(destination) in current["link"]["destinations"]:
+                    self.withdrawal(f, link.app, current)
+                return
             if not link.running():
                 return
-            # This branch has no browser routes, HTTP fallback or management verbs.
-            if f.readline(128)!=f'POST {ENDPOINT} HTTP/1.1\r\n'.encode('ascii'):
+            if request!=f'POST {ENDPOINT} HTTP/1.1\r\n'.encode('ascii'):
                 return
             fields={}
             for _ in range(5):
@@ -461,6 +468,34 @@ class Incoming(socketserver.BaseRequestHandler):
             sock.sendall((f'HTTP/1.1 {code}\r\nContent-Type: application/json\r\n'
                           f'Content-Length: {len(result)}\r\nCache-Control: no-store\r\n'
                           'Connection: close\r\n\r\n').encode('ascii')+result)
+
+    def withdrawal(self, stream, app, current):
+        from offline_access import withdrawn
+        host = current["link"]["host"]
+        fields = {}
+        # Strictly bounded, same-origin, no body. All invalid, unrecognized or
+        # still-authorized requests close silently, like other denied traffic.
+        for _ in range(32):
+            raw = stream.readline(512)
+            if raw == b'\r\n':
+                break
+            if not raw.endswith(b'\r\n'):
+                return
+            name, sep, value = raw[:-2].decode('ascii').partition(': ')
+            name = name.lower()
+            if (not sep or not re.fullmatch('[a-z0-9-]+', name) or name in fields or
+                    name in ('cookie', 'authorization', 'transfer-encoding', 'forwarded') or
+                    name.startswith('x-forwarded-')):
+                return
+            fields[name] = value
+        else:
+            return
+        if (fields.get('host') != host or fields.get('origin') != 'https://' + host or
+                fields.get('content-length') != '0' or app.phone.active is not current or
+                not withdrawn(app.store, fields.get('x-qy-notice'))):
+            return
+        self.request.sendall(b'HTTP/1.1 410 Gone\r\nContent-Length: 0\r\nCache-Control: no-store\r\n'
+                             b'X-QY-Withdrawn: 1\r\nConnection: close\r\n\r\n')
 
     def forward(self,first,port):
         with socket.create_connection((LOOPBACK,port),timeout=5) as reader:

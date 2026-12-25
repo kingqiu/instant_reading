@@ -96,6 +96,7 @@
         </button>
         <strong id="shortTitle"></strong>
         <button id="otherEdition" hidden></button>
+        <button id="localStatus" hidden></button>
         <span id="format"></span>
       </header>
       <div id="content" tabindex="0"></div>
@@ -137,9 +138,19 @@
     </div>
     <div id="inkPanel"></div>
   </dialog>
+  <dialog id="localSheet" aria-labelledby="localTitle">
+    <header><h2 id="localTitle">离线阅读</h2><button id="localDone" autofocus>完成</button></header>
+    <strong id="localUsage"></strong>
+    <p id="localInfo"></p>
+    <p>解锁手机即可阅读本机副本。断网期间无法收到撤回通知。浏览器清除网站数据时，副本和未送达的划线也会丢失。</p>
+    <button id="localEnable" class="primary" hidden>在此浏览器开启离线阅读</button>
+    <div id="localList"></div>
+    <button id="localClear" hidden>清理自动保存的副本</button>
+  </dialog>
   <dialog id="trustSheet" aria-labelledby="trustTitle">
     <h2 id="trustTitle">这台设备已配对</h2>
-    <p>请保持 Tailscale 连接。用已配对的浏览器打开书签。换浏览器需单独配对。</p>
+    <p>用这台浏览器的书签阅读。查看新资料或同步时，请连上 Tailscale。</p>
+    <button id="localManage" hidden>离线阅读与空间</button>
     <p id="keyNote"></p>
     <button id="registerKey" class="primary" hidden>设置通行密钥</button>
     <button id="lockNow" class="primary" hidden>锁定书架</button>
