@@ -7,6 +7,7 @@ from urllib.parse import unquote
 
 from ink_picture import Vector, VECTOR, EMBED, embedded, digest
 from vault_source import SourceIssue, TYPES, parts
+from shelf_format import Structure
 
 OMIT = {'script','style','head','svg','math','form','iframe','template','noscript','object',
         'canvas','audio','video','textarea','select','button','dialog','title','preload'}
@@ -58,6 +59,7 @@ class Plain(HTMLParser):
         # One presentation code per existing block. Never add caption text
         # from alt attributes, filenames, hidden nodes, URLs or style rules.
         self.layout = []
+        self.structure = None
         self.caption = False
         self.heading = 0
         self.title = ''
@@ -70,6 +72,8 @@ class Plain(HTMLParser):
 
     def flush(self):
         text = clean(''.join(self.fragment))
+        if self.structure:
+            self.structure.flush(len(self.blocks),text,self.fragment)
         self.fragment = []
         if text:
             if self.heading and not self.title:
@@ -133,6 +137,8 @@ class Plain(HTMLParser):
                 self.heading = int(tag[1])
         if tag in ('td','th'):
             self.fragment.append('  ')
+        if self.structure:
+            self.structure.open(tag,attr,self.fragment)
         if tag in ('pre','code'):
             self.code_depth+=1
         if tag=='img' and not self.code_depth:
@@ -157,6 +163,8 @@ class Plain(HTMLParser):
                 self.code_depth=max(0,self.code_depth-1)
             if tag in PARA:
                 self.flush()
+            if self.structure:
+                self.structure.close(tag,self.fragment)
             if tag == 'figcaption':
                 self.caption = False
 
@@ -198,11 +206,16 @@ def markdown(reader,text,desktop=False):
         if marker:
             if not fence:
                 fence=marker[1]
+                if reader.structure:
+                    reader.structure.start_pre=True
+                    reader.structure.blank=0
             elif marker[1].startswith(fence):
                 fence=''
             continue
         if fence or re.match(r'^(?:    |\t)',line):
             reader.flush()
+            if not reader.muted and reader.structure:
+                reader.structure.code(len(reader.blocks),line,bool(fence))
             if not reader.muted and clean(line):
                 reader.blocks.append(dict(type='p',text=clean(line)))
                 reader.layout.append('0')
@@ -228,12 +241,14 @@ def markdown(reader,text,desktop=False):
             return LINK.sub(link,WIKI.sub(embed,chunk))
         line=re.sub(r'<!--.*?(?:-->|$)|`[^`]*`|\\!|(?:(?!<!--)[^`\\])+|.',prose,line)
         line = re.sub(r'!?\[[^\[\]\n]{0,512}\]\[[^\[\]\n]{0,512}\]','',line)
+        if reader.structure and not heading:
+            reader.structure.item(line)
         line = re.sub(r'^(?:[-*+] )','• ',line)
         reader.feed(line.replace('**','').replace('==','')+'\n')
         reader.flush()
 
 
-def extract(path, kind, raw, *, inline=None, resolve=None, desktop=False, coords=None, typeset=False):
+def extract(path, kind, raw, *, inline=None, resolve=None, desktop=False, coords=None, typeset=False, formats=None):
     try:
         text=raw.decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
     except UnicodeError:
@@ -243,6 +258,8 @@ def extract(path, kind, raw, *, inline=None, resolve=None, desktop=False, coords
     if NOTE.search(text) or not desktop and (SECRETS.search(text) or (kind=='html' and DENIED_HTML.search(text))):
         raise SourceIssue('private')
     reader=Plain(path,inline,resolve,coords)
+    if formats is not None:
+        reader.structure=Structure(clean)
     try:
         if kind=='html':
             reader.feed(text)
@@ -259,11 +276,14 @@ def extract(path, kind, raw, *, inline=None, resolve=None, desktop=False, coords
     title=reader.title or clean(PurePosixPath(path).stem)[:180]
     if not title:
         raise SourceIssue('empty')
-    if len(reader.blocks)>1 and reader.blocks[0]['text']==title:
+    drop_title=len(reader.blocks)>1 and reader.blocks[0]['text']==title
+    if drop_title:
         reader.blocks.pop(0)
         reader.layout.pop(0)
         reader.images=[(ref,max(0,index-1)) for ref,index in reader.images]
     body = dict(blocks=reader.blocks or [dict(type='p',text=title)], images=reader.images)
     if typeset:
         body['layout'] = ''.join(reader.layout) or '0'
+    if formats is not None:
+        formats.update(reader.structure.finish(body['blocks'],drop_title,kind=='md'))
     return title, body

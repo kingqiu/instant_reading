@@ -300,33 +300,33 @@ function createInk() {
     }
     for(const i of new Set([...active.marked,...slices.keys()])){
       const node=active.nodes[i], value=book.blocks[i].text;
-      if(!slices.has(i)){node.textContent=value;keepMeasures(node);continue}
+      if(!slices.has(i)){readingRuns(node,value);continue}
       const offset=active.base[i],stop=offset+value.length, marks=slices.get(i);
       const points=new Set([offset,stop]);
       for(const m of marks){points.add(Math.max(m.start,offset));points.add(Math.min(m.end,stop))}
       const parts=[],edges=[...points].sort((a,b)=>a-b);
       for(let j=1;j<edges.length;j++){
         const left=edges[j-1],right=edges[j];
-        const text=value.slice(left-offset,right-offset);
         const group=marks.filter(m=>m.start<right&&m.end>left);
-        if(!group.length){parts.push(text);continue}
-        const run=el('mark','inkLine',text);
-        run.classList.toggle('withIdea',group.some(m=>m.hasIdea&&m.end===right));
-        run.classList.toggle('waiting',group.some(m=>m.pending));
-        run.setAttribute('role','button');
-        run.setAttribute('aria-label',group.length>1?'选择重叠划线':group[0].hasIdea?'查看想法':'查看划线');
-        run.tabIndex=0;
-        run.onclick=e=>{
-          e.stopPropagation();
-          if(window.getSelection()?.isCollapsed)choose(group);
-        };
-        run.onkeydown=e=>{
-          if(e.key==='Enter'||e.key===' '){e.preventDefault();choose(group)}
-        };
-        parts.push(run);
+        if(!group.length)continue;
+        parts.push({start:left-offset,end:right-offset,wrap:(text,renderedEnd)=>{
+          const run=el('mark','inkLine',text);
+          run.classList.toggle('withIdea',group.some(m=>m.hasIdea&&m.end===offset+renderedEnd));
+          run.classList.toggle('waiting',group.some(m=>m.pending));
+          run.setAttribute('role','button');
+          run.setAttribute('aria-label',group.length>1?'选择重叠划线':group[0].hasIdea?'查看想法':'查看划线');
+          run.tabIndex=0;
+          run.onclick=e=>{
+            e.stopPropagation();
+            if(window.getSelection()?.isCollapsed)choose(group);
+          };
+          run.onkeydown=e=>{
+            if(e.key==='Enter'||e.key===' '){e.preventDefault();choose(group)}
+          };
+          return run;
+        }});
       }
-      node.replaceChildren(...parts);
-      keepMeasures(node);
+      readingRuns(node,value,parts);
     }
     active.marked=new Set(slices.keys());
   }
@@ -459,8 +459,7 @@ function createInk() {
   function close(clear=false) {
     if(clear&&active){
       for(const i of active.marked){
-        active.nodes[i].textContent=book.blocks[i].text;
-        keepMeasures(active.nodes[i]);
+        readingRuns(active.nodes[i],book.blocks[i].text);
       }
     }
     zoom.hide();

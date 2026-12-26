@@ -97,3 +97,124 @@ class ReadingLayout(unittest.TestCase):
         self.assertTrue(route['typeset'])
         self.assertNotIn('layout',route)
         self.assertEqual(available(second,['f'*64],{})['allowed'],{})
+
+    def features(self,kind,source):
+        path='Demo/sample.'+kind
+        raw=source.encode()
+        hints={}
+        old=extract(path,kind,raw)
+        new=extract(path,kind,raw,formats=hints)
+        self.assertEqual(encode(old),encode(new))
+        self.assertEqual(Text(old[1]['blocks']).value,Text(new[1]['blocks']).value)
+        return [b['text'] for b in new[1]['blocks']],hints
+
+    def test_markdown_quote_lists_and_indented_code(self):
+        blocks,h=self.features('md','# 演示\n> 摘录\n3. 第一项\n  - 子项\n    - 下一级\n4. 第二项\n'
+                               '```text\n> literal\n\n    - not a list\n```\n结束')
+        self.assertEqual([v['kind'] for v in h.values()],['quote']+['list']*4+['pre']*2)
+        self.assertEqual(blocks[0][h[0]['skip']:],'摘录')
+        self.assertEqual([h[i]['level'] for i in range(1,5)],[0,1,2,0])
+        self.assertEqual(h[4]['number'],4)
+        self.assertEqual(h[6]['lines'],[[0,4,1]])
+        self.assertNotIn(7,h)
+
+    def test_markdown_grid_utf16_and_empty_cells(self):
+        blocks,h=self.features('md','# 记录\n|站点|水位|备注|\n|:---|---:|:---:|\n|🌊||平稳|\n'
+                               '岸边 | 12 | 平稳\n普通 | 段落')
+        self.assertEqual(h[0]['align'],[-1,1,2])
+        self.assertEqual(h[1]['kind'],'rule')
+        self.assertEqual(h[2]['cells'],[[1,3],[4,4],[5,7]])
+        self.assertNotIn(4,h)
+        self.assertNotIn('平稳',str(h))
+        self.assertFalse(self.features('md','A | B\n---\nC | D')[1])
+        self.assertFalse(self.features('md','```\n| A | B |\n| --- | --- |\n```')[1].get(0,{}).get('cells'))
+
+    def test_html_lists_code_quote_and_utf16(self):
+        blocks,h=self.features('html','<h1>演示</h1><blockquote><p>水面</p></blockquote>'
+           '<ol start="7"><li>采样<ul><li>读数</li></ul></li><li>上传</li></ol>'
+           '<p>📷用<code>timer</code>采样</p><pre><code>if true:\n\tcommit()\n\n  return</code></pre>')
+        self.assertEqual([h[i]['kind'] for i in range(4)],['quote','list','list','list'])
+        self.assertEqual([h[i]['number'] for i in range(1,4)],[7,None,8])
+        self.assertEqual([h[i]['level'] for i in range(1,4)],[0,1,0])
+        self.assertEqual(h[4]['inline'],[[3,8]])
+        self.assertEqual(h[5]['lines'],[[0,0,0],[9,4,0],[18,2,1]])
+        self.assertEqual(blocks[5],'if true: commit() return')
+
+    def test_html_cells_do_not_expose_content_or_markup(self):
+        blocks,h=self.features('html','<table data-detail="omit"><tr><th>站点</th><th>读数</th></tr>'
+          '<tr><td><a href="https://example.invalid/omit">潮汐🌊</a></td><td>15</td></tr>'
+          '<tr hidden><td>omit</td></tr></table><script>omit</script><pre hidden>omit</pre>')
+        self.assertTrue(h[0]['head'])
+        self.assertEqual(h[1]['cells'],[[0,4],[5,7]])
+        self.assertEqual(blocks,['站点 读数','潮汐🌊 15'])
+        self.assertNotIn('omit',str(h))
+        self.assertNotIn('站点',str(h))
+        self.assertNotIn('example',str(h))
+
+    def test_hints_are_optional_and_never_become_a_media_page(self):
+        from shelf_snapshot import frames_for
+        row=self.copies.render(self.path,self.row['spec'],b'# Demo\n> example',None,lambda:False)
+        rows={self.path:row}
+        key=row['formatKey']
+        self.assertTrue(key)
+        self.assertEqual(list(frames_for(row)),[])
+        self.assertNotIn(key,row['copies'])
+        self.copies.collect('',rows)
+        page=edition(rows,self.path,self.copies)
+        self.assertEqual(page.pop('formats')['0']['kind'],'quote')
+        self.assertNotIn(key,str(page))
+        (self.copies.root/key).unlink()
+        self.assertEqual(edition(rows,self.path,self.copies),page)
+        fixed=self.copies.with_layout(self.path,row,lambda:b'# Demo\n> example')
+        self.assertEqual(fixed,row)
+        self.assertEqual(edition(rows,self.path,self.copies)['formats']['0']['kind'],'quote')
+
+    def test_upgrade_from_a_preserves_copy_ink_keys_and_offline_body(self):
+        raw=b'# Test\n> q\n1. first'
+        current=self.copies.render(self.path,self.row['spec'],raw,None,lambda:False)
+        old=dict(current)
+        del old['formatKey']
+        def projection(row):
+            rows={self.path:row}
+            page=edition(rows,self.path,self.copies)
+            return SimpleNamespace(manifest={'rows':rows,'vault':{'id':'demo'}},
+                                   lookup={row['id']:page},assets={}),page
+        prior,first=projection(old)
+        reused=detail(prior,first,[])['offline']
+        self.assertIs(self.copies.with_layout(self.path,old,lambda:raw+b' changed'),old)
+        migrated=self.copies.with_layout(self.path,old,lambda:raw)
+        self.assertEqual(migrated,current)
+        view,book=projection(migrated)
+        info=detail(view,book,[reused['body']])
+        self.assertEqual(info['offline'],reused)
+        self.assertNotIn('blocks',info)
+        self.assertIn('formats',info)
+        source=reused['source']
+        allowed=available(view,[source],{})['allowed'][source][0]
+        self.assertTrue(allowed['formatted'])
+        self.assertNotIn('formats',allowed)
+        self.assertNotIn('formatKey',allowed)
+        self.assertEqual(book['id'],first['id'])
+        self.assertEqual(book['version'],first['version'])
+        self.assertEqual(book['blocks'],first['blocks'])
+
+    def test_private_sources_and_code_example_do_not_grant_access(self):
+        raw=b'---\nprivate: true\n---\n# Test\n> example'
+        hints={}
+        with self.assertRaises(SourceIssue):
+            extract(self.path,'md',raw,formats=hints)
+        self.assertEqual(hints,{})
+        raw=b'# Test\n```\n![example](hidden.jpg)\n```\n<div hidden><p>omit</p></div>'
+        _,body=extract(self.path,'md',raw,formats=hints)
+        self.assertEqual(body['images'],[])
+        self.assertNotIn('omit',str(body))
+        self.assertNotIn('hidden',str(hints))
+        self.assertEqual(hints[0]['kind'],'pre')
+
+    def test_fallback_limits_never_truncate_source(self):
+        cells='|'.join(['值']*50)
+        rule='|'.join(['---']*50)
+        blocks,hints=self.features('md',cells+'\n'+rule+'\n'+cells)
+        self.assertFalse(hints)
+        self.assertEqual(len(blocks),3)
+        self.assertEqual(self.copies.save_formats({i:dict(kind='list',level=1) for i in range(16000)}),'')

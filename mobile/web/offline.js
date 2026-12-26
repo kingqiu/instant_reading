@@ -172,6 +172,7 @@ function createOffline() {
     renderStatus();
   }
   function renderStatus() {
+    offlineBadges();
     const button=$('localStatus'), e=entryFor(book);
     button.hidden=!book||!index?.enabled||!head?.key;
     if(button.hidden)return;
@@ -271,7 +272,7 @@ function createOffline() {
   async function fromDisk(e) {
     const blocks=await readBlocks(e);
     const media=e.media.map(({page,after,caption,ref,hash})=>({page,after,caption,ref,hash}));
-    const item={...label(e),starred:e.starred,blocks,layout:e.layout,media,marks:[],missingFigures:e.missingFigures,start:e.position||0,
+    const item={...label(e),starred:e.starred,blocks,layout:e.layout,formats:e.formats,media,marks:[],missingFigures:e.missingFigures,start:e.position||0,
       offline:{body:e.body,source:e.source,images:e.media.map(m=>m.hash)}};
     const alternate=e.alternate;
     if(alternate && (!local||readable(entryFor(alternate))))item.alternate=alternate;
@@ -470,7 +471,7 @@ function createOffline() {
       });
       const next={id:b.id,source,version:b.version,kind:b.kind,title:b.title,count:b.count,
         label:b.label,summary:b.summary,starred:!!b.starred,body:b.offline.body,media,ref,
-        pictureFormat:1,layout:readingLayout(b),pictures:index.epoch?slots(b,underlines):[],missingFigures:b.missingFigures,
+        pictureFormat:1,layout:readingLayout(b),formats:b.formats,pictures:index.epoch?slots(b,underlines):[],missingFigures:b.missingFigures,
         size:raw?.length||existing.size,manual,position:b.start||0,lines:index.epoch&&underlines?
           cleanLines(underlines.lines):null,pending:[],touched:userOpen?Date.now():prev?.touched||Date.now()};
       if(b.alternate)next.alternate={id:b.alternate.id,version:b.alternate.version,label:b.alternate.label};
@@ -734,7 +735,7 @@ function createOffline() {
         }
         // Refresh presentation separately from the encrypted text. The body
         // fingerprint, scroll point, pending ink and media references survive.
-        if(!full(item)||textKind(item)&&(!item.pictureFormat||route.typeset&&!item.layout))
+        if(!full(item)||textKind(item)&&(!item.pictureFormat||route.typeset&&!item.layout||route.formatted&&!item.formats))
           plans.push({...route,source});
       }
     },{rotate});
@@ -1139,6 +1140,7 @@ function createOffline() {
   };
   return {boot,open,opened,draw,library,remember,acknowledge,pending,lines,addLine,unsend,leave,stop,lost,reject,
     beforeStatus,authorize,checked,conceal,entryFor,invalidate,renderStatus,disableInk,
+    labelFor:item=>accepted()?statusOf(entryFor(item)):'',
     close:()=>hold(null), get active(){return accepted()}, get local(){return local},
     get online(){return online}, get ready(){return durable()}, get count(){return countPending()},
     get sending(){return !!syncing}};

@@ -451,10 +451,9 @@ function at(item, pos) {
   return '第 ' + (pos + 1) + ' ' + unit;
 }
 
-function metadata(item) {
+function metadata(item, includeSection=true) {
   const details = [item.label || format[item.kind]];
-  if (item.section) details.unshift(item.section);
-  if (item.localLabel) details.push(item.localLabel);
+  if (includeSection && item.section) details.unshift(item.section);
   if (item.kind === 'pdf') details.push(item.count + ' 页');
   if (item.kind === 'gallery') details.push(item.count + ' 张');
   return details.join(' · ');
@@ -496,18 +495,79 @@ function image(src, alt) {
   return img;
 }
 
+// A shelf row keeps its searchable text and full accessible name. Only the
+// visual preview is clamped. Never assemble HTML from a query or a book.
+function searchWords(query){
+  return query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean).slice(0,10);
+}
+function searchHits(value,words,limit=80){
+  const hits=[];
+  if(!words.length||!limit)return hits;
+  const lower=value.toLocaleLowerCase();
+  // Lowercasing some Unicode characters changes the number of code units.
+  if(lower.length!==value.length)return hits;
+  let from=0;
+  while(hits.length<limit){
+    let start=value.length,size=0;
+    for(const word of words){
+      const i=lower.indexOf(word,from);
+      if(i>=0&&i<start){start=i;size=word.length}
+    }
+    if(!size)break;
+    from=start+size;
+    hits.push([start,from]);
+  }
+  return hits;
+}
+function searchCopy(parent,value,hits,lo=0,hi=value.length){
+  let from=lo;
+  for(const [start,end] of hits){
+    if(start>=hi)break;
+    if(end<=lo)continue;
+    const at=Math.max(lo,start);
+    if(at>from)parent.append(value.slice(from,at));
+    from=Math.min(hi,end);
+    parent.append(el(parent.tagName==='MARK'?'span':'mark','shelf-hit',value.slice(at,from)));
+  }
+  if(from<hi)parent.append(value.slice(from,hi));
+}
+
+const rowBooks=new WeakMap();
+function offlineBadges(){
+  if(!$('books'))return;
+  for(const badge of $('books').querySelectorAll('.reading-state')){
+    const item=rowBooks.get(badge);
+    if(!item)continue;
+    const state=offline?.local ? item.localLabel : offline?.labelFor?.(item);
+    if(badge.textContent!==(state||''))badge.textContent=state||'';
+  }
+}
 function bookRow(item) {
   const row = el('button','book');
   row.dataset.kind = item.kind;
   row.dataset.id = item.id;
-  const copy = el('span','copy');
-  copy.append(el('strong','',item.title));
-  if (item.summary && item.summary !== item.title) copy.append(el('small','summary',item.summary));
-  copy.append(el('small','',metadata(item)));
+  const copy = el('span','copy'), title=el('strong');
+  const words=searchWords($('search').value);
+  searchCopy(title,item.title,searchHits(item.title,words));
+  copy.append(title);
+  let preview=(item.summary||'').trim();
+  if(preview.startsWith(item.title))preview=preview.slice(item.title.length).replace(/^[\s·|：:—–-]+/,'');
+  if(preview&&!item.title.includes(preview)){
+    const summary=el('small','summary');
+    searchCopy(summary,preview,searchHits(preview,words));
+    copy.append(summary);
+  }
+  const meta=el('small','book-meta');
+  const state=el('span','reading-state',item.localLabel||offline?.labelFor?.(item));
+  rowBooks.set(state,item);
+  meta.append(el('span','book-kind',metadata(item,false)));
+  if(item.section)meta.append(el('span','book-section',item.section));
+  meta.append(state);
+  copy.append(meta);
   if (item.cover) row.append(image(item.cover, ''));
   row.append(copy);
   // A direct search hit must open the version that actually matched.
-  row.onclick = () => openBook(item,{entry:$('search').value.trim()?null:'star'});
+  row.onclick = () => openBook(item,{entry:words.length?null:'star',words});
   return row;
 }
 
@@ -627,7 +687,7 @@ function keepMeasures(root) {
   const doc=root.ownerDocument, walker=doc.createTreeWalker(root,NodeFilter.SHOW_TEXT);
   const measure=/\d{1,6}(?:[.,]\d{1,3})?[ \u00a0\u202f]?(?:[KMGT]i?B(?:\/s)?|[kMG]?Hz|ms|kg|km|mm|cm|mL|[km]?W|[km]?g|[km]?m|s|h|毫秒|秒|分钟|小时|公里|厘米|毫米|千米|米|千克|公斤|[%℃]|°C)(?![a-zA-Z0-9_])/g;
   const nodes=[];
-  for(let n; (n=walker.nextNode());) if(/\d/.test(n.data)) nodes.push(n);
+  for(let n; (n=walker.nextNode());) if(/\d/.test(n.data)&&!n.parentElement?.closest('code,.reading-syntax')) nodes.push(n);
   for(const n of nodes) {
     const frag=doc.createDocumentFragment();
     let start=0;
@@ -642,28 +702,215 @@ function keepMeasures(root) {
   }
 }
 
-function paragraph(block, index, marks, role, headingShift) {
-  const depth = Math.min(6,Math.max(2,(Number(role)||0)+headingShift));
-  const line = el(block.type === 'h2' ? 'h'+depth : 'p');
-  if (role==='c' && block.type==='p') line.className='figure-caption';
-  line.dataset.index = index;
-  const ranges = marks.map(mark => ({start:block.text.indexOf(mark.quote), size:mark.quote.length}))
-    .filter(m => m.start >= 0 && m.size).sort((a,b) => a.start - b.start);
-  let offset = 0;
-  for (const {start,size} of ranges) {
-    if (start < offset) continue;
-    line.append(block.text.slice(offset,start), el('mark','',block.text.slice(start,start+size)));
-    offset = start + size;
+// Rows and inline runs use offsets in the original [data-index] string.
+// Repainting ink reuses this same renderer. Hidden punctuation remains in
+// textContent, including pipe separators and the Markdown delimiter row.
+const lineFormats=new WeakMap();
+function lineFormat(block,index){
+  const raw=book.formats?.[index], value=block.text;
+  const spec=block.type==='p'&&raw&&typeof raw==='object'?{...raw}:{};
+  if(!['quote','pre','list','table','rule'].includes(spec.kind))delete spec.kind;
+  const valid=(pairs,limit)=>{
+    let pos=0;
+    return Array.isArray(pairs)&&pairs.length&&pairs.length<=limit&&pairs.every(pair=>{
+      if(!Array.isArray(pair)||pair.length!==2)return false;
+      const [left,right]=pair;
+      if(!Number.isInteger(left)||!Number.isInteger(right)||left<pos||left>right||right>value.length)return false;
+      pos=right;
+      return true;
+    });
+  };
+  if(spec.kind==='table'&&!valid(spec.cells,48))return {};
+  if(spec.kind==='table'&&(!Array.isArray(spec.align)||spec.align.length!==spec.cells.length||
+      !spec.align.every(n=>[-1,0,1,2].includes(n))))delete spec.align;
+  if(spec.kind==='rule'&&!/^[\s|:-]+$/.test(value))return {};
+  if(!valid(spec.inline,64))spec.inline=[];
+  if(!Number.isInteger(spec.skip)||spec.skip<0||spec.skip>value.length)spec.skip=0;
+  if(book.kind==='md'&&!spec.inline.length&&!['table','pre','rule'].includes(spec.kind)){
+    for(const match of value.matchAll(/`([^`\n]+)`/g)){
+      if(match.index<spec.skip||match.index&&value[match.index-1]==='\\')continue;
+      spec.inline.push([match.index+1,match.index+match[0].length-1]);
+      if(spec.inline.length===64)break;
+    }
+    spec.ticks=true;
   }
-  line.append(block.text.slice(offset));
-  keepMeasures(line);
-  if (!sharedReading) line.onclick = () => { if (window.getSelection()?.isCollapsed) {locate(index); rememberReading()} };
+  return spec;
+}
+
+function readingRuns(node,value,runs=[]){
+  const spec=lineFormats.get(node)||{};
+  let cursor=0;
+  const out=document.createDocumentFragment();
+  // Hits belong only to this search result. They never enter the book,
+  // its offline copy, or the annotation record. Repaint keeps both styles.
+  function slice(target,start,end,run){
+    if(start>=end)return;
+    const dest=run?run.wrap(value.slice(start,end),end):target;
+    if(spec.hits?.length){
+      if(run)dest.replaceChildren();
+      searchCopy(dest,value,spec.hits,start,end);
+    }else if(!run)dest.append(value.slice(start,end));
+    if(run)target.append(dest);
+  }
+  // Split runs at cell boundaries as well as ink boundaries so a tap on
+  // either half of a cross-cell underline still opens the same record.
+  function copy(target,lo,hi){
+    if(lo>=hi)return;
+    let p=lo;
+    while(cursor<runs.length&&runs[cursor].end<=lo)cursor++;
+    for(let i=cursor;i<runs.length&&runs[i].start<hi;i++){
+      const r=runs[i],start=Math.max(p,r.start),end=Math.min(hi,r.end);
+      slice(target,p,start);
+      slice(target,start,end,r);
+      p=end;
+    }
+    slice(target,p,hi);
+  }
+  function syntax(lo,hi){
+    if(lo>=hi)return;
+    const hidden=el('span','reading-syntax',value.slice(lo,hi));
+    hidden.setAttribute('aria-hidden','true');
+    out.append(hidden);
+  }
+  if(spec.kind==='table'){
+    let pos=0;
+    spec.cells.forEach(([left,right],i)=>{
+      syntax(pos,left);
+      const cell=el('span','reading-cell');
+      cell.setAttribute('role',spec.head?'columnheader':'cell');
+      if(spec.align?.[i]===1)cell.classList.add('numeric');
+      if(spec.align?.[i]===2)cell.classList.add('center');
+      copy(cell,left,right);
+      out.append(cell);
+      pos=right;
+    });
+    syntax(pos,value.length);
+  }else if(spec.kind==='pre'){
+    let prev=-1;
+    const ok=Array.isArray(spec.lines)&&spec.lines.length&&spec.lines.length<=4096&&spec.lines.every((line,i)=>{
+      if(!Array.isArray(line)||line.length!==3||!line.every(Number.isInteger))return false;
+      const [p,indent,blank]=line;
+      if(p<=prev||p>=value.length||(i===0?p!==0:value[p-1]!==' ')||indent<0||indent>80||blank<0||blank>4)return false;
+      prev=p;return true;
+    });
+    if(ok)spec.lines.forEach(([start,indent,blank],i)=>{
+      const line=el('span','reading-code-line');
+      if(indent)line.style.paddingInlineStart=indent+'ch';
+      if(blank)line.style.marginBlockStart=(blank*1.6)+'em';
+      copy(line,start,spec.lines[i+1]?.[0]??value.length);
+      out.append(line);
+    });
+    else copy(out,0,value.length);
+  }else{
+    let pos=spec.skip||0;
+    syntax(0,pos);
+    for(const [left,right] of spec.inline||[]){
+      const tick=spec.ticks?1:0;
+      if(left-tick<pos)continue;
+      copy(out,pos,left-tick);
+      syntax(left-tick,left);
+      const code=el('code');
+      copy(code,left,right);
+      out.append(code);
+      syntax(right,right+tick);
+      pos=right+tick;
+    }
+    copy(out,pos,value.length);
+  }
+  node.replaceChildren(out);
+  if(spec.kind!=='pre')keepMeasures(node);
+}
+
+function paragraph(block,index,marks,role,headingShift,spec){
+  const depth=Math.min(6,Math.max(2,(Number(role)||0)+headingShift));
+  const tag=block.type==='h2'?'h'+depth:spec.kind==='table'||spec.kind==='rule'?'div':'p';
+  const line=el(tag);
+  if(role==='c'&&block.type==='p'&&!spec.kind)line.className='figure-caption';
+  line.dataset.index=index;
+  lineFormats.set(line,spec);
+  if(spec.kind==='table'){
+    line.className='reading-row';
+    line.setAttribute('role','row');
+  }else if(spec.kind==='rule'){
+    line.className='reading-rule';
+  }else if(spec.kind==='list'){
+    line.className='reading-item';
+    const ordered=Number.isInteger(spec.number);
+    const number=ordered?String(spec.number):'';
+    const level=Number.isInteger(spec.level)?Math.min(5,Math.max(0,spec.level)):0;
+    line.setAttribute('role','listitem');
+    line.setAttribute('aria-level',level+1);
+    line.dataset.bullet=ordered?number+'.':level?'◦':'•';
+    line.style.marginInlineStart=level*1.05+'em';
+    if(number.length>1)line.style.setProperty('--marker',(1+number.length*.6)+'em');
+  }
+  const ranges=marks.map(mark=>({start:block.text.indexOf(mark.quote),size:mark.quote.length}))
+    .filter(m=>m.start>=0&&m.size).sort((a,b)=>a.start-b.start);
+  const runs=[];
+  for(const {start,size} of ranges){
+    if(start<(runs[runs.length-1]?.end||0))continue;
+    runs.push({start,end:start+size,wrap:value=>el('mark','',value)});
+  }
+  readingRuns(line,block.text,runs);
+  if(!sharedReading)line.onclick=()=>{if(window.getSelection()?.isCollapsed){locate(index);rememberReading()}};
   return line;
 }
 
-function article() {
-  const text = el('article');
-  text.append(el('h1','',book.title), el('div','byline',metadata(book) +
+function readingGroup(text,spec){
+  const kind=spec.kind==='rule'?'table':spec.kind;
+  if(!kind)return text;
+  const prior=text.lastElementChild;
+  if(prior?.dataset.group===kind&&!spec.start)
+    return kind==='table'?prior.firstElementChild:prior;
+  const group=el(kind==='quote'?'blockquote':'div','reading-'+kind);
+  group.dataset.group=kind;
+  text.append(group);
+  if(kind==='list')group.setAttribute('role','list');
+  if(kind==='table'||kind==='pre'){
+    group.tabIndex=0;
+    group.setAttribute('role','region');
+    group.setAttribute('aria-label',kind==='table'?'数据表格':'代码块');
+  }
+  if(kind==='table'){
+    const table=el('div','reading-grid');
+    table.setAttribute('role','table');
+    group.append(table);return table;
+  }
+  return group;
+}
+
+function alignNumbers(article){
+  for(const grid of article.querySelectorAll('.reading-grid')){
+    const rows=Array.from(grid.querySelectorAll('.reading-row'));
+    if(!rows.length)continue;
+    const first=lineFormats.get(rows[0]),align=[...(first.align||[])];
+    const status=first.cells.map(()=>({seen:false,numeric:true}));
+    for(const row of rows){
+      const spec=lineFormats.get(row);
+      spec.align=align;
+      const cells=row.querySelectorAll('.reading-cell');
+      if(cells.length!==status.length)break;
+      if(spec.head)continue;
+      cells.forEach((cell,i)=>{
+        const value=cell.textContent.trim();
+        if(!value||/^[-—–]$/.test(value))return;
+        status[i].seen=true;
+        if(value.length>48||!/^[-+−¥$€£]?\s*\d[\d,.，\u202f ]*(?:%|％|‰|℃|°C|[A-Za-z]{1,4}|[万亿元次人毫秒分钟小时千克米张个件笔]{1,3})?$/.test(value))
+          status[i].numeric=false;
+      });
+    }
+    status.forEach(({seen,numeric},i)=>{if(!align[i]&&seen&&numeric)align[i]=1});
+    for(const row of rows)row.querySelectorAll('.reading-cell').forEach((cell,i)=>{
+      cell.classList.toggle('numeric',align[i]===1);
+      cell.classList.toggle('center',align[i]===2);
+    });
+  }
+}
+
+function article(words) {
+  const text = el('article'), heading=el('h1');
+  searchCopy(heading,book.title,searchHits(book.title,words));
+  text.append(heading, el('div','byline',metadata(book) +
     (sharedReading||book.starred?' · 自动记住阅读位置':' · 点按段落可选择续读位置')));
   const inserts=new Map();
   for (const media of book.media) {
@@ -682,15 +929,22 @@ function article() {
   insert(0);
   const layout=readingLayout(book);
   const offset=layout.includes('1')?1:0;
+  let remaining=400;
   book.blocks.forEach((block,index) => {
     const marks = book.marks.filter(m => m.index === index);
     const role=layout[index];
-    text.append(paragraph(block,index,marks,role==='c'&&!inserts.has(index)?'0':role,offset));
+    const spec=lineFormat(block,index);
+    if(words.length&&remaining&&spec.kind!=='rule'){
+      spec.hits=searchHits(block.text,words,Math.min(80,remaining));
+      remaining-=spec.hits.length;
+    }
+    readingGroup(text,spec).append(paragraph(block,index,marks,role==='c'&&!inserts.has(index)?'0':role,offset,spec));
     for (const mark of marks) if (mark.note) text.append(el('div','note',mark.note));
     insert(index+1);
     const option = new Option(at(book,index) + (block.type === 'h2' ? ' · ' + block.text : ''), String(index));
     $('chapter').add(option);
   });
+  alignNumbers(text);
   $('content').append(text);
 }
 
@@ -822,7 +1076,7 @@ function showAlternate(){
 }
 $('otherEdition').onclick=()=>{const other=alternate();if(other)openBook(other)};
 
-async function openBook(item,{start,originalRev,pending=null,entry=null}={}) {
+async function openBook(item,{start,originalRev,pending=null,entry=null,words=[]}={}) {
   const seq = ++bookSeq;
   if(book){
     await flushReading();
@@ -857,7 +1111,7 @@ async function openBook(item,{start,originalRev,pending=null,entry=null}={}) {
   $('chapter').hidden = !['md','html'].includes(book.kind);
   document.body.classList.add('reading');
   offline?.opened(data);
-  if (!$('chapter').hidden) article();
+  if (!$('chapter').hidden) article(words);
   ink?.open(inkEpoch===ink.epoch ? data.underlines : null);
   $('content').focus({preventScroll:true});
   locate(start ?? book.start ?? 0, true);

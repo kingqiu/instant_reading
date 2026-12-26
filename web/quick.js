@@ -85,6 +85,35 @@ const Quick=(()=>{
  }
  // Keep short measurements together without substituting any characters.
  // This runs after search/ink so text offsets, copying and stored quotes stay exact.
+ function prepareTables(root,frame){
+  const numeric=/^[+−-]?[¥$€£]?\s*\d[\d,.，\u202f ]*(?:%|％|‰|℃|°C|[A-Za-z]{1,4}|[万亿元次人毫秒分钟小时千克米张个件笔]{1,3})?$/;
+  for(const t of root.querySelectorAll('table')){
+   // Preserve the original cells and all text nodes for selection mapping.
+   const rows=Array.from(t.rows);
+   if(!t.querySelector('[rowspan],[colspan]') && rows.length>1){
+    const cols=Array.from(t.rows[0].cells,()=>({seen:false,valid:true}));
+    for(const row of rows){
+     if(row.cells.length!==cols.length){cols.length=0;break}
+     for(const td of row.cells){
+      const col=cols[td.cellIndex],value=td.textContent.trim();
+      if(td.hasAttribute('align'))col.valid=false;
+      if(td.tagName==='TH'||!value||/^[-—–]$/.test(value))continue;
+      col.seen=true;
+      if(value.length>48||!numeric.test(value))col.valid=false;
+     }
+    }
+    for(const row of rows)for(const td of row.cells){
+     const col=cols[td.cellIndex];
+     if(col?.valid&&col.seen)td.classList.add('reading-number')
+    }
+   }
+   if(frame&&!t.parentElement.classList.contains('reading-table')){
+    const scroller=root.ownerDocument.createElement('div');
+    scroller.className='reading-table';
+    t.replaceWith(scroller);scroller.append(t)
+   }
+  }
+ }
  function keepMeasures(root) {
    const doc=root.ownerDocument, walker=doc.createTreeWalker(root,NodeFilter.SHOW_TEXT);
    const measure=/\d{1,6}(?:[.,]\d{1,3})?[ \u00a0\u202f]?(?:[KMGT]i?B(?:\/s)?|[kMG]?Hz|ms|kg|km|mm|cm|mL|[km]?W|[km]?g|[km]?m|s|h|毫秒|秒|分钟|小时|公里|厘米|毫米|千米|米|千克|公斤|[%℃]|°C)(?![a-zA-Z0-9_])/g;
@@ -108,7 +137,10 @@ const Quick=(()=>{
   if(!doc.rev||!['md','html'].includes(doc.kind))return;
   const c={root,doc,slot,frame,plain,originalView,abort:new AbortController(),generation:0};
   if(plain)root.classList.add('plainMarks');
-  if(!frame || plain || root.ownerDocument.defaultView.getComputedStyle(root).getPropertyValue('--qy-article').trim()==='1')keepMeasures(root);
+  if(!frame || plain || root.ownerDocument.defaultView.getComputedStyle(root).getPropertyValue('--qy-article').trim()==='1'){
+   if(!plain)prepareTables(root,frame);
+   keepMeasures(root)
+  }
   panes.set(slot,c);
   const owner=root.ownerDocument,signal=c.abort.signal;
   if(frame){

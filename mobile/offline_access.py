@@ -83,6 +83,7 @@ def catalog(view):
         return view._offline_sources
     by_source, by_id = {}, {}
     typeset = set()
+    formatted = set()
     stars = getattr(view, "stars", None)
     folder = getattr(view, "directory", view)
 
@@ -99,6 +100,8 @@ def catalog(view):
             by_id[uid] = (source, assets)
             if row.get("layout"):
                 typeset.add(uid)
+            if row.get("formatKey"):
+                formatted.add(uid)
             by_source.setdefault(source, []).append(uid)
 
     if stars:
@@ -106,6 +109,7 @@ def catalog(view):
     if folder:
         add(folder.manifest["vault"], folder.manifest["rows"], folder.lookup, folder.assets)
     view._offline_typeset = typeset
+    view._offline_formatted = formatted
     view._offline_sources = by_source, by_id
     return by_source, by_id
 
@@ -123,6 +127,8 @@ def available(view, sources, data):
             route = dict(id=uid, version=book["version"], starred=bool(book.get("starred")))
             if uid in view._offline_typeset:
                 route["typeset"] = True
+            if uid in view._offline_formatted:
+                route["formatted"] = True
             points = data.get("starPoints" if route["starred"] else "folderPoints", {})
             point = points.get(uid)
             if point and point["version"] == route["version"]:

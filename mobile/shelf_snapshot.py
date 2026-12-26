@@ -61,25 +61,49 @@ class Copies:
         keep={manifest}
         for row in entries.values():
             keep.update(row['copies'])
+            if row.get('formatKey'):
+                keep.add(row['formatKey'])
         for name in os.listdir(self.root):
             if hex_id(name,64) and name not in keep:
                 (self.root/name).unlink(missing_ok=True)
 
+    def save_formats(self, formats):
+        # Separate from the manifest budget and all media slots. Optional
+        # presentation must never make an approved article unavailable.
+        if not formats:
+            return ''
+        data=encode(formats)
+        if len(data)>256<<10:
+            return ''
+        try:
+            return self.save(data)
+        except (OSError,SourceIssue):
+            return ''
+
     def with_layout(self, path, row, read):
         """Enrich an earlier approved text copy only if the old projection
         matches exactly. A cloud miss leaves its last usable copy intact."""
-        if row.get('layout') or row['spec']['kind'] not in ('md','html'):
+        if row['spec']['kind'] not in ('md','html'):
             return row
+        if row.get('layout') and 'formatKey' in row:
+            if not row['formatKey']:
+                return row
+            try:
+                self.load(row['formatKey'],256<<10)
+                return row
+            except (OSError,SourceIssue):
+                pass
         try:
             raw = read()
             if row.get('hash') and digest(raw) != row['hash']:
                 return row
-            title, body = extract(path, row['spec']['kind'], raw, typeset=True)
+            formats={}
+            title, body = extract(path, row['spec']['kind'], raw, typeset=True, formats=formats)
             layout = body.pop('layout')
             previous = self.load(row['copies'][0])
             if title != row['title'] or encode(body) != previous:
                 return row
-            return dict(row, layout=layout)
+            return dict(row, layout=layout, formatKey=self.save_formats(formats))
         except (OSError, SourceIssue):
             return row
 
@@ -95,7 +119,8 @@ class Copies:
         size=0
         if kind in ('md','html'):
             inline={}
-            title,body=extract(path,kind,raw,inline=inline,typeset=True)
+            formats={}
+            title,body=extract(path,kind,raw,inline=inline,typeset=True,formats=formats)
             # The approved body digest is also the desktop archive identity.
             # Keep presentation on the private manifest row, out of the body.
             layout=body.pop('layout')
@@ -135,7 +160,7 @@ class Copies:
             raise SourceIssue('format')
         return dict(id=secrets.token_hex(12),seed=secrets.token_hex(16),spec=spec,title=title,
                     count=count,copies=saved,bytes=size,screened=True,pictureFormat=1,
-                    **(dict(inline=positions,textBytes=len(encoded),layout=layout) if kind in ('md','html') else dict(hash=digest(raw))))
+                    **(dict(inline=positions,textBytes=len(encoded),layout=layout,formatKey=self.save_formats(formats)) if kind in ('md','html') else dict(hash=digest(raw))))
 
 
 def check_limits(rows):
@@ -257,6 +282,11 @@ def edition(rows,path,copies,pictures=None):
         book['blocks']=text['blocks']
         if r.get('layout'):
             book['layout']=r['layout']
+        if r.get('formatKey'):
+            try:
+                book['formats']=json.loads(copies.load(r['formatKey'],256<<10))
+            except (OSError,SourceIssue,ValueError):
+                pass
         book['summary']=next((b['text'][:108] for b in book['blocks'] if b['type']=='p'),'')
         ids=[]
         for i,(ref,place) in enumerate(text['images']):

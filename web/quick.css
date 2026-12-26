@@ -20,7 +20,3 @@
 .quickFoot{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .quickFoot button{color:var(--acc);padding:6px 8px}
 .quickFoot .primary{margin-left:auto;color:white;background:var(--acc);padding:8px 18px}
-#parallel .pairScroll .mineQuote{background:#5acfa838;border-bottom:2px solid #309878}
-#parallel .pairScroll .mineTool{display:flex;max-width:100%;margin-top:6px;gap:8px;padding:4px 10px;background:var(--tint);font:500 14px/1.55 system-ui}
-#parallel .mineTool::before{content:attr(data-label) " ›"}
-#parallel .mineTool::after{content:attr(data-preview);color:var(--ink);text-overflow:ellipsis;overflow:hidden}

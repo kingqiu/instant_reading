@@ -244,14 +244,15 @@
   marks.forEach((m,i)=>{
    const pos=position(map,m);
    if(!pos)return;
-   let host;
+   let host,lastRun;
    for(const x of map.nodes){
     if(x.end<=pos.start)continue;
     if(x.start>=pos.end)break;
     const start=Math.max(0,pos.start-x.start),end=Math.min(x.node.length,pos.end-x.start);
     if(!x.node.data.slice(start,end).trim())continue;
     if(!parts.has(x.node))parts.set(x.node,[]);
-    parts.get(x.node).push({start,end,i});
+    lastRun={start,end,i};
+    parts.get(x.node).push(lastRun);
     host=x.host;
     if(host!==root&&!hosts.has(host))hosts.set(host,m)
    }
@@ -260,7 +261,7 @@
    button.type='button';button.className='mineTool';button.dataset.rcUi='true';
    const idea=m.idea?.trim().replace(/\s+/g,' ')||'';
    button.dataset.label=idea?'我的想法':'我的划线';
-   if(idea)button.dataset.preview=idea.slice(0,180);
+   if(idea){button.dataset.preview=idea.slice(0,180);lastRun.ideaEnd=true}
    button.setAttribute('aria-label',button.dataset.label+'，查看标注：'+(idea||m.quote||'').slice(0,100));
    button.onclick=()=>onClick(m);
    buttons.push(button);host.append(button)
@@ -278,6 +279,8 @@
     const part=start?node.splitText(start):node;
     const span=map.doc.createElement('span');
     span.className='mineQuote';span.dataset.mine=match.i;
+    // Only the final nonempty run gets a dot, even across inline code or search hits.
+    if(hits.some(h=>h.ideaEnd&&h.end===end))span.classList.add('withIdea');
     part.replaceWith(span);span.append(part);spans.push(span)
    }
   }
