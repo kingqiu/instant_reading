@@ -55,7 +55,11 @@ class Plain(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.path = path
         self.blocks, self.images, self.fragment, self.muted = [], [], [], []
-        self.heading = False
+        # One presentation code per existing block. Never add caption text
+        # from alt attributes, filenames, hidden nodes, URLs or style rules.
+        self.layout = []
+        self.caption = False
+        self.heading = 0
         self.title = ''
         self.code_depth = 0
         self.vector = None
@@ -71,7 +75,13 @@ class Plain(HTMLParser):
             if self.heading and not self.title:
                 self.title = text[:180]
             self.blocks.append(dict(type='h2' if self.heading else 'p',text=text))
-        self.heading = False
+            role = str(self.heading) if self.heading else '0'
+            if not self.heading and (self.caption or (
+                    self.images and self.images[-1][1] == len(self.blocks)-1 and
+                    len(text)<=120 and re.match(r'^[*_]?(?:图\s*[一二三四五六七八九十百〇\d]+|图[说注示][:：]|fig(?:ure)?\.?\s*\d+)',text,re.I))):
+                role = 'c'
+            self.layout.append(role)
+        self.heading = 0
 
     def add_static(self,kind,raw):
         if not raw or len(self.images)>=128 or self.inline_size+len(raw)>12<<20:
@@ -117,7 +127,10 @@ class Plain(HTMLParser):
             return
         if tag in PARA:
             self.flush()
-            self.heading = tag in {'h1','h2','h3','h4','h5','h6'}
+            if tag == 'figcaption':
+                self.caption = True
+            if tag in {'h1','h2','h3','h4','h5','h6'}:
+                self.heading = int(tag[1])
         if tag in ('td','th'):
             self.fragment.append('  ')
         if tag in ('pre','code'):
@@ -144,6 +157,8 @@ class Plain(HTMLParser):
                 self.code_depth=max(0,self.code_depth-1)
             if tag in PARA:
                 self.flush()
+            if tag == 'figcaption':
+                self.caption = False
 
     def handle_data(self, text):
         if self.vector:
@@ -190,6 +205,7 @@ def markdown(reader,text,desktop=False):
             reader.flush()
             if not reader.muted and clean(line):
                 reader.blocks.append(dict(type='p',text=clean(line)))
+                reader.layout.append('0')
             continue
         if reader.muted or reader.rawdata:
             reader.feed(line+'\n')
@@ -199,7 +215,7 @@ def markdown(reader,text,desktop=False):
             continue
         heading = re.match(r'^#{1,6}\s+',line)
         if heading:
-            reader.heading = True
+            reader.heading = len(heading[0].rstrip())
             line = line[heading.end():]
         # Keep inline code, escaped text and HTML comments inert. Leave HTML
         # comments to the HTML parser even when they span several lines.
@@ -217,7 +233,7 @@ def markdown(reader,text,desktop=False):
         reader.flush()
 
 
-def extract(path, kind, raw, *, inline=None, resolve=None, desktop=False, coords=None):
+def extract(path, kind, raw, *, inline=None, resolve=None, desktop=False, coords=None, typeset=False):
     try:
         text=raw.decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
     except UnicodeError:
@@ -245,5 +261,9 @@ def extract(path, kind, raw, *, inline=None, resolve=None, desktop=False, coords
         raise SourceIssue('empty')
     if len(reader.blocks)>1 and reader.blocks[0]['text']==title:
         reader.blocks.pop(0)
+        reader.layout.pop(0)
         reader.images=[(ref,max(0,index-1)) for ref,index in reader.images]
-    return title, dict(blocks=reader.blocks or [dict(type='p',text=title)], images=reader.images)
+    body = dict(blocks=reader.blocks or [dict(type='p',text=title)], images=reader.images)
+    if typeset:
+        body['layout'] = ''.join(reader.layout) or '0'
+    return title, body

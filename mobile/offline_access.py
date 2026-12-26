@@ -82,6 +82,7 @@ def catalog(view):
     if hasattr(view, "_offline_sources"):
         return view._offline_sources
     by_source, by_id = {}, {}
+    typeset = set()
     stars = getattr(view, "stars", None)
     folder = getattr(view, "directory", view)
 
@@ -96,12 +97,15 @@ def catalog(view):
             source = digest("offline-edition-1", vault["id"], spec["kind"], spec["identity"],
                             unicodedata.normalize("NFC", path))
             by_id[uid] = (source, assets)
+            if row.get("layout"):
+                typeset.add(uid)
             by_source.setdefault(source, []).append(uid)
 
     if stars:
         add(stars.vault, stars.rows, stars.lookup, stars.assets)
     if folder:
         add(folder.manifest["vault"], folder.manifest["rows"], folder.lookup, folder.assets)
+    view._offline_typeset = typeset
     view._offline_sources = by_source, by_id
     return by_source, by_id
 
@@ -117,6 +121,8 @@ def available(view, sources, data):
         for uid in index.get(source, ()):
             book = view.lookup[uid]
             route = dict(id=uid, version=book["version"], starred=bool(book.get("starred")))
+            if uid in view._offline_typeset:
+                route["typeset"] = True
             points = data.get("starPoints" if route["starred"] else "folderPoints", {})
             point = points.get(uid)
             if point and point["version"] == route["version"]:

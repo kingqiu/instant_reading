@@ -614,8 +614,38 @@ function figure(media) {
   return frame;
 }
 
-function paragraph(block, index, marks) {
-  const line = el(block.type === 'h2' ? 'h2' : 'p');
+// Only accept presentation codes. Old browsers/snapshots still have the
+// same block types, text and [data-index] anchors.
+function readingLayout(item) {
+  return typeof item.layout==='string' && item.layout.length===item.count &&
+    /^[0-6c]+$/.test(item.layout) ? item.layout : '';
+}
+
+// Keep short measurements together without substituting any characters.
+// This runs after search/ink so text offsets, copying and stored quotes stay exact.
+function keepMeasures(root) {
+  const doc=root.ownerDocument, walker=doc.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+  const measure=/\d{1,6}(?:[.,]\d{1,3})?[ \u00a0\u202f]?(?:[KMGT]i?B(?:\/s)?|[kMG]?Hz|ms|kg|km|mm|cm|mL|[km]?W|[km]?g|[km]?m|s|h|毫秒|秒|分钟|小时|公里|厘米|毫米|千米|米|千克|公斤|[%℃]|°C)(?![a-zA-Z0-9_])/g;
+  const nodes=[];
+  for(let n; (n=walker.nextNode());) if(/\d/.test(n.data)) nodes.push(n);
+  for(const n of nodes) {
+    const frag=doc.createDocumentFragment();
+    let start=0;
+    for(const m of n.data.matchAll(measure)) {
+      if(m.index && /[a-zA-Z0-9_./]/.test(n.data[m.index-1]))continue;
+      const span=doc.createElement('span');
+      span.className='reading-unit'; span.textContent=m[0];
+      frag.append(n.data.slice(start,m.index),span);
+      start=m.index+m[0].length;
+    }
+    if(start) {frag.append(n.data.slice(start)); n.replaceWith(frag)}
+  }
+}
+
+function paragraph(block, index, marks, role, headingShift) {
+  const depth = Math.min(6,Math.max(2,(Number(role)||0)+headingShift));
+  const line = el(block.type === 'h2' ? 'h'+depth : 'p');
+  if (role==='c' && block.type==='p') line.className='figure-caption';
   line.dataset.index = index;
   const ranges = marks.map(mark => ({start:block.text.indexOf(mark.quote), size:mark.quote.length}))
     .filter(m => m.start >= 0 && m.size).sort((a,b) => a.start - b.start);
@@ -626,6 +656,7 @@ function paragraph(block, index, marks) {
     offset = start + size;
   }
   line.append(block.text.slice(offset));
+  keepMeasures(line);
   if (!sharedReading) line.onclick = () => { if (window.getSelection()?.isCollapsed) {locate(index); rememberReading()} };
   return line;
 }
@@ -649,9 +680,12 @@ function article() {
     if(book.missingFigures?.includes(at))text.append(el('aside','mediaMissing','这处配图暂时无法安全显示。'));
   }
   insert(0);
+  const layout=readingLayout(book);
+  const offset=layout.includes('1')?1:0;
   book.blocks.forEach((block,index) => {
     const marks = book.marks.filter(m => m.index === index);
-    text.append(paragraph(block,index,marks));
+    const role=layout[index];
+    text.append(paragraph(block,index,marks,role==='c'&&!inserts.has(index)?'0':role,offset));
     for (const mark of marks) if (mark.note) text.append(el('div','note',mark.note));
     insert(index+1);
     const option = new Option(at(book,index) + (block.type === 'h2' ? ' · ' + block.text : ''), String(index));

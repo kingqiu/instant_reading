@@ -75,6 +75,14 @@ const Pictures=(()=>{
   }
   c.labels=[]
  }
+ function allowsListeners(doc){
+  let receivesEvents=false;
+  const probe=()=>{receivesEvents=true};
+  doc.addEventListener('qy-event-probe',probe);
+  doc.dispatchEvent(new Event('qy-event-probe'));
+  doc.removeEventListener('qy-event-probe',probe);
+  return receivesEvents
+ }
  function attach(c){
   if(c.plain||c.doc.path.toLowerCase().startsWith('learning/reading-notes/'))return;
   const {root,abort:{signal}}=c, doc=root.ownerDocument;
@@ -82,11 +90,7 @@ const Pictures=(()=>{
   // WebKit suppresses even parent-installed JS listeners in a sandbox
   // without scripts. Let native disclosure handle activation in that case,
   // observe only our own wrapper, and leave the page sandbox intact.
-  let receivesEvents=false;
-  const probe=()=>{receivesEvents=true};
-  doc.addEventListener('qy-event-probe',probe);
-  doc.dispatchEvent(new Event('qy-event-probe'));
-  doc.removeEventListener('qy-event-probe',probe);
+  const receivesEvents=!c.frame||allowsListeners(doc);
   c.labels=[];
   views.set(c.slot,c);
   const style=doc.createElement('style');
@@ -298,5 +302,5 @@ const Pictures=(()=>{
    if(active===s){$('figureThought').readOnly=false;buttons.forEach(b=>b.disabled=false)}
   }
  }
- return {attach,paint,pending,card,thumb,cardsClick,jump}
+ return {attach,paint,pending,card,thumb,cardsClick,jump,allowsListeners}
 })();

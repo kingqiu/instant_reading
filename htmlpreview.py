@@ -46,6 +46,36 @@ a { color: #196453; }
 """
 
 
+# Plain articles only. Authored layouts, slide decks and scripted pages
+# retain the original preview rules and their own styles.
+_ARTICLE_CSS = """
+:root { --qy-article:1; font-size:clamp(18px,2.1vw,20px); }
+.reading-unit { white-space:nowrap; }
+body { font:1rem/1.78 "Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC",serif;
+  max-width:38rem; padding:clamp(20px,4vw,44px); line-break:strict; text-autospace:normal; }
+:where(h1,h2,h3,h4,h5,h6) { font-weight:600; line-height:1.38; margin:1.45em 0 .45em; text-wrap:balance; }
+h1 { font-size:1.8rem; } h2 { font-size:1.4rem; } h3 { font-size:1.2rem; }
+h4,h5,h6 { font-size:1.05rem; }
+:where(body,main,article) > :first-child { margin-top:0; }
+p { margin:0 0 .9em; text-wrap:pretty; }
+pre,code,kbd { text-autospace:no-autospace; }
+figure { margin:1.65em 0 1.3em; text-align:center; }
+figcaption { margin-top:8px; font:clamp(14px,.75rem,16px)/1.55 system-ui,sans-serif;
+  color:#556860; text-align:center; text-wrap:balance; }
+figure > :is(img,svg), :where(body,main,article,section) > :is(img,svg) {
+  display:block; margin-inline:auto; }
+@media(min-width:840px) {
+  :where(body,main,article,section) > :is(figure,p:has(> img:only-child)) {
+    --extra:max(0px,min(50vw - 48px,530px) - 19rem);
+    margin-inline:calc(-1 * var(--extra)); text-align:center;
+  }
+}
+"""
+_PLAIN_CSS = """
+body > pre { font:inherit; text-autospace:normal; text-wrap:pretty; margin:0; }
+"""
+
+
 def _decode(raw: bytes) -> str:
     if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
         return raw.decode('utf-16', errors='replace')
@@ -107,6 +137,7 @@ class _Reader(HTMLParser):
         self.out = []
         self.skipping = None
         self.in_style = False
+        self.styled = False
         self.attrs = {'body': '', 'html': ''}
         self.anchor = ''
         self.label = []
@@ -190,6 +221,8 @@ class _Reader(HTMLParser):
             elif tag in ('td', 'th'):
                 self.out.append(' ')
             return
+        if tag == 'style' or any(k=='style' and v for k,v in attrs):
+            self.styled = True
         if tag == 'style':
             self.in_style = True
             self.out.append('<style>')
@@ -426,7 +459,9 @@ def links(raw: bytes) -> list[tuple[str, str]]:
 
 def preview(raw: bytes, url_for: Callable[[str, bool], str], *, text_only=False, hit="") -> bytes:
     """Return a static UTF-8 document intended only for a sandboxed response."""
+    css = _BASE_CSS
     if text_only:
+        css += _ARTICLE_CSS + _PLAIN_CSS
         text=plain_text(raw)
         match=re.search(re.escape(hit[:200]),text,re.I) if hit else None
         if match:
@@ -437,6 +472,8 @@ def preview(raw: bytes, url_for: Callable[[str, bool], str], *, text_only=False,
         outer = inner = ''
     else:
         parsed = _parse(raw, 'html', url_for)
+        if not (parsed.styled or parsed.stage or parsed.scripted):
+            css += _ARTICLE_CSS
         outer, inner = parsed.attrs['html'], parsed.attrs['body']
         body = ''.join(parsed.out)
         if parsed.stage and parsed.pages:
@@ -448,4 +485,4 @@ def preview(raw: bytes, url_for: Callable[[str, bool], str], *, text_only=False,
             body = '<p>此文件没有可直接显示的静态内容。</p>'
     return (f'<!doctype html><html{outer}><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<style>{_BASE_CSS}</style></head><body{inner}>{body}</body></html>').encode()
+            f'<style>{css}</style></head><body{inner}>{body}</body></html>').encode()

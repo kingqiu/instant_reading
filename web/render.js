@@ -247,6 +247,19 @@
     }
     try {
       draw(root, lexer.lexer(body));
+      // No extra text nodes or wrappers. Selections and the parallel reader
+      // rely on the original top-level paragraphs and their exact text.
+      for (const p of root.children) {
+        if (p.tagName !== 'P' || p.textContent.trim() || p.childElementCount !== 1 ||
+            !p.querySelector(':scope > img.note-image, :scope > a > img.note-image:only-child')) continue;
+        p.classList.add('reading-plate');
+        const next = p.nextElementSibling;
+        if (!next || next.tagName !== 'P' || next.querySelector('img,br')) continue;
+        const label = next.textContent.trim();
+        if (label && label.length <= 120 && (/^(?:图\s*[一二三四五六七八九十百〇\d]+|图[说注示][:：]|fig(?:ure)?\.?\s*\d+)/i.test(label) ||
+            (next.childElementCount === 1 && next.firstElementChild.tagName === 'EM' &&
+             next.firstElementChild.textContent.trim() === label))) next.classList.add('reading-caption');
+      }
     } catch {
       root.replaceChildren();
       add(root, 'pre', 'render-fallback', markdown);

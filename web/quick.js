@@ -83,11 +83,32 @@ const Quick=(()=>{
    e.preventDefault();go(index+(e.key==='ArrowRight'?1:-1))
   },{signal})
  }
+ // Keep short measurements together without substituting any characters.
+ // This runs after search/ink so text offsets, copying and stored quotes stay exact.
+ function keepMeasures(root) {
+   const doc=root.ownerDocument, walker=doc.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+   const measure=/\d{1,6}(?:[.,]\d{1,3})?[ \u00a0\u202f]?(?:[KMGT]i?B(?:\/s)?|[kMG]?Hz|ms|kg|km|mm|cm|mL|[km]?W|[km]?g|[km]?m|s|h|毫秒|秒|分钟|小时|公里|厘米|毫米|千米|米|千克|公斤|[%℃]|°C)(?![a-zA-Z0-9_])/g;
+   const nodes=[];
+   for(let n; (n=walker.nextNode());) if(/\d/.test(n.data) && !n.parentElement.closest('.reading-unit,svg,code,kbd,script,style,a,details,textarea,button,pre:not(.plainMarks > pre)')) nodes.push(n);
+   for(const n of nodes) {
+     const frag=doc.createDocumentFragment();
+     let start=0;
+     for(const m of n.data.matchAll(measure)) {
+       if(m.index && /[a-zA-Z0-9_./]/.test(n.data[m.index-1]))continue;
+       const span=doc.createElement('span');
+       span.className='reading-unit'; span.textContent=m[0];
+       frag.append(n.data.slice(start,m.index),span);
+       start=m.index+m[0].length;
+     }
+     if(start) {frag.append(n.data.slice(start)); n.replaceWith(frag)}
+   }
+ }
  function attach(root,doc,plain=false,slot='main',frame=null,originalView=null){
   detach(slot);
   if(!doc.rev||!['md','html'].includes(doc.kind))return;
   const c={root,doc,slot,frame,plain,originalView,abort:new AbortController(),generation:0};
   if(plain)root.classList.add('plainMarks');
+  if(!frame || plain || root.ownerDocument.defaultView.getComputedStyle(root).getPropertyValue('--qy-article').trim()==='1')keepMeasures(root);
   panes.set(slot,c);
   const owner=root.ownerDocument,signal=c.abort.signal;
   if(frame){
@@ -109,6 +130,21 @@ const Quick=(()=>{
    root.addEventListener('mouseup',()=>schedule(10),{signal});
    root.addEventListener('keyup',e=>{if(e.shiftKey)schedule(10)},{signal});
    if(frame){
+    // In WebKit script-disabled HTML frames can expose a live selection
+    // to the parent while suppressing selectionchange and mouseup. Check
+    // endpoints only, in the focused preview. Never enable page scripts.
+    if(!Pictures.allowsListeners(owner)){
+     let last=[];
+     const monitor=setInterval(()=>{
+      if(document.hidden || document.activeElement!==frame || !current(c))return;
+      const sel=owner.getSelection();
+      const now=sel&&!sel.isCollapsed?[sel.anchorNode,sel.anchorOffset,sel.focusNode,sel.focusOffset]:[];
+      if(now.length===last.length && now.every((v,i)=>v===last[i]))return;
+      last=now;
+      schedule(150)
+     },180);
+     signal.addEventListener('abort',()=>clearInterval(monitor),{once:true})
+    }
     owner.addEventListener('keydown',e=>{if(e.key==='Escape')dismiss()},{signal});
     owner.addEventListener('scroll',()=>{if(selected?.c===c&&!movingHeader)dismiss()},{capture:true,signal});
     owner.addEventListener('pointerdown',dismiss,{signal})

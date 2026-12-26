@@ -300,7 +300,7 @@ function createInk() {
     }
     for(const i of new Set([...active.marked,...slices.keys()])){
       const node=active.nodes[i], value=book.blocks[i].text;
-      if(!slices.has(i)){node.textContent=value;continue}
+      if(!slices.has(i)){node.textContent=value;keepMeasures(node);continue}
       const offset=active.base[i],stop=offset+value.length, marks=slices.get(i);
       const points=new Set([offset,stop]);
       for(const m of marks){points.add(Math.max(m.start,offset));points.add(Math.min(m.end,stop))}
@@ -326,6 +326,7 @@ function createInk() {
         parts.push(run);
       }
       node.replaceChildren(...parts);
+      keepMeasures(node);
     }
     active.marked=new Set(slices.keys());
   }
@@ -457,7 +458,10 @@ function createInk() {
   }
   function close(clear=false) {
     if(clear&&active){
-      for(const i of active.marked)active.nodes[i].textContent=book.blocks[i].text;
+      for(const i of active.marked){
+        active.nodes[i].textContent=book.blocks[i].text;
+        keepMeasures(active.nodes[i]);
+      }
     }
     zoom.hide();
     active=null;

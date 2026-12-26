@@ -65,6 +65,24 @@ class Copies:
             if hex_id(name,64) and name not in keep:
                 (self.root/name).unlink(missing_ok=True)
 
+    def with_layout(self, path, row, read):
+        """Enrich an earlier approved text copy only if the old projection
+        matches exactly. A cloud miss leaves its last usable copy intact."""
+        if row.get('layout') or row['spec']['kind'] not in ('md','html'):
+            return row
+        try:
+            raw = read()
+            if row.get('hash') and digest(raw) != row['hash']:
+                return row
+            title, body = extract(path, row['spec']['kind'], raw, typeset=True)
+            layout = body.pop('layout')
+            previous = self.load(row['copies'][0])
+            if title != row['title'] or encode(body) != previous:
+                return row
+            return dict(row, layout=layout)
+        except (OSError, SourceIssue):
+            return row
+
     def convert(self,vault,path,spec,rules,raster,stop):
         check_path(path)
         raw=vault.read(path,spec,rules)
@@ -77,7 +95,10 @@ class Copies:
         size=0
         if kind in ('md','html'):
             inline={}
-            title,body=extract(path,kind,raw,inline=inline)
+            title,body=extract(path,kind,raw,inline=inline,typeset=True)
+            # The approved body digest is also the desktop archive identity.
+            # Keep presentation on the private manifest row, out of the body.
+            layout=body.pop('layout')
             encoded=encode(body)
             if len(encoded)>8<<20:
                 raise SourceIssue('large')
@@ -114,7 +135,7 @@ class Copies:
             raise SourceIssue('format')
         return dict(id=secrets.token_hex(12),seed=secrets.token_hex(16),spec=spec,title=title,
                     count=count,copies=saved,bytes=size,screened=True,pictureFormat=1,
-                    **(dict(inline=positions,textBytes=len(encoded)) if kind in ('md','html') else dict(hash=digest(raw))))
+                    **(dict(inline=positions,textBytes=len(encoded),layout=layout) if kind in ('md','html') else dict(hash=digest(raw))))
 
 
 def check_limits(rows):
@@ -158,7 +179,7 @@ def project(copies,record,rules,previous,automatic,registry,stop,progress):
             except OSError:
                 return row
             return dict(updated,id=row['id'],seed=row['seed'])
-        return row
+        return copies.with_layout(path,row,lambda: vault.read(path,spec,rules))
     raster=Rasterizer()
     try:
         if automatic:
@@ -234,6 +255,8 @@ def edition(rows,path,copies,pictures=None):
     if kind in ('md','html'):
         text=json.loads(copies.load(r['copies'][0]))
         book['blocks']=text['blocks']
+        if r.get('layout'):
+            book['layout']=r['layout']
         book['summary']=next((b['text'][:108] for b in book['blocks'] if b['type']=='p'),'')
         ids=[]
         for i,(ref,place) in enumerate(text['images']):

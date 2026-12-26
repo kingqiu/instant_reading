@@ -152,7 +152,7 @@ class Export:
             try:
                 for digest in old['copies']:
                     self.copies.load(digest)
-                row=dict(old)
+                row=self.copies.with_layout(path,dict(old),lambda: self.vault.read_star(path,spec))
             except (OSError,SourceIssue):
                 old=None
         if not old or not old.get('pictureFormat') or old['spec']!=spec or (not old.get('screened') and spec['kind'] in TEXT):

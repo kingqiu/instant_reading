@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from install4c import BASE, local_files
 
 LAUNCH = "安装轻阅4C.command"
-TESTS = ("test_rehearsal", "test_private", "test_resident", "test_multi_phone", "test_folders", "test_star_rules", "test_picture_reader", "check_agent")
+TESTS = ("test_rehearsal", "test_private", "test_resident", "test_multi_phone", "test_folders", "test_star_rules", "test_picture_reader", "test_reader_layout", "check_agent")
 LABEL = "QingYue4C"
 
 
