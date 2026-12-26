@@ -158,12 +158,15 @@ def read_exact(sock,n):
     return bytes(buf)
 
 
-def worker(fd):
+def worker(fd,vector=False):
     import resource
     resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     render=Render()
     # Load the platform encoders before forbidding file and network access.
     list(render.convert(render.frame(),False))
+    if vector:
+        from vector_render import VectorRender
+        converter=VectorRender(render)
     with socket.socket(fileno=fd) as channel:
         err=c.c_char_p()
         policy=b"(version 1)(deny default)(allow sysctl-read)"
@@ -172,11 +175,12 @@ def worker(fd):
         channel.sendall(b'1')
         for _ in range(96):
             kind,n=struct.unpack('!cI',read_exact(channel,5))
-            if n>80<<20 or kind not in (b'p',b'i'):
+            if n>80<<20 or (vector and n>1<<20) or kind not in ((b'v',) if vector else (b'p',b'i')):
                 return
             data=read_exact(channel,n)
             try:
-                for jpg in render.convert(data,kind==b'p'):
+                frames=(converter.convert(data),) if vector else render.convert(data,kind==b'p')
+                for jpg in frames:
                     channel.sendall(struct.pack('!I',len(jpg))+jpg)
                 channel.sendall(bytes(4))
             except (ValueError,OverflowError):
@@ -201,27 +205,32 @@ class Rasterizer:
         self.uses=0
 
     def frames(self, kind, data):
-        if kind == 'pdf':
+        vector=kind=='vector'
+        if vector:
+            if len(data)>1<<20 or not data.startswith(b'<svg xmlns="http://www.w3.org/2000/svg"'):
+                raise SourceIssue('format')
+        elif kind == 'pdf':
             if not data.startswith(b'%PDF-'):
                 raise SourceIssue("format")
         elif not (data.startswith((b'\x89PNG\r\n\x1a\n',b'\xff\xd8\xff',b'GIF8',b'BM',b'MM\0*',b'II*\0'))
                   or data[8:12]==b'WEBP' or data[4:8]==b'ftyp'):
             raise SourceIssue('format')
         try:
-            if self.uses>=96 or not self.proc or self.proc.poll() is not None:
+            if self.uses>=96 or not self.proc or self.proc.poll() is not None or self.vector!=vector:
                 self.close()
                 self.sock,peer=socket.socketpair()
-                self.sock.settimeout(20)
+                self.vector=vector
+                self.sock.settimeout(6 if vector else 20)
                 with peer:
                     self.proc=subprocess.Popen([sys.executable,'-IBS','-c',
-                        'import sys;sys.path.insert(0,".");from shelf_raster import worker; worker(int(sys.argv[1]))',
-                        str(peer.fileno())],pass_fds=(peer.fileno(),),cwd=Path(__file__).resolve().parent,
+                        'import sys;sys.path.insert(0,".");from shelf_raster import worker; worker(int(sys.argv[1]),sys.argv[2]=="v")',
+                        str(peer.fileno()),'v' if vector else 'i'],pass_fds=(peer.fileno(),),cwd=Path(__file__).resolve().parent,
                         env={'LANG':'en_US.UTF-8'},stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 if read_exact(self.sock,1)!=b'1':
                     raise EOFError()
             self.uses+=1
-            self.sock.sendall(struct.pack('!cI',b'p' if kind=='pdf' else b'i',len(data)))
+            self.sock.sendall(struct.pack('!cI',b'v' if vector else b'p' if kind=='pdf' else b'i',len(data)))
             self.sock.sendall(data)
             for i in range(MAX_PAGES+1):
                 size=struct.unpack('!I',read_exact(self.sock,4))[0]

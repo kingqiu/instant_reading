@@ -10,7 +10,7 @@ import time
 from mobile_store import hex_id
 from reader_service import fold, summary
 from shelf_raster import Rasterizer
-from shelf_snapshot import check_limits, check_path, edition, page_id
+from shelf_snapshot import check_limits, check_path, edition, frames_for
 from star_source import StarVault, TEXT, chinese, illustration, nfc, paragraph_match, sha, work
 from transport import MAX_MESSAGE, encode, require
 from vault_source import SourceIssue, allow_materialize, anchor, key
@@ -147,7 +147,7 @@ class Export:
             return self.cache[path]
         spec=spec or self._metadata(self.vault.spec,path)
         old=self.table['rows'].get(path)
-        if old and old['spec']==spec and (old.get('screened') or spec['kind'] not in TEXT):
+        if old and old.get('pictureFormat') and old['spec']==spec and (old.get('screened') or spec['kind'] not in TEXT):
             # A missing or partially written blob never counts as ready.
             try:
                 for digest in old['copies']:
@@ -155,7 +155,7 @@ class Export:
                 row=dict(old)
             except (OSError,SourceIssue):
                 old=None
-        if not old or old['spec']!=spec or (not old.get('screened') and spec['kind'] in TEXT):
+        if not old or not old.get('pictureFormat') or old['spec']!=spec or (not old.get('screened') and spec['kind'] in TEXT):
             original=self.originals.pop(path,None)
             if original and original[0]==spec['stamp']:
                 raw=original[1]
@@ -165,7 +165,7 @@ class Export:
             row['hash']=sha(raw)
             if old and old['spec']['identity']==spec['identity']:
                 row['id']=old['id']
-                if old['copies']==row['copies']:
+                if old['copies']==row['copies'] or old.get('hash')==row['hash']:
                     row['seed']=old['seed']
         self.cache[path]=row
         return row
@@ -200,7 +200,7 @@ class Export:
                 except (OSError,SourceIssue):
                     # A broken illustration cannot grant another file by basename.
                     continue
-            if (text['images'] and not links and len(text['blocks'])==1
+            if (text['images'] and not links and not row.get('inline') and len(text['blocks'])==1
                     and text['blocks'][0]['text']==row['title']):
                 raise SourceIssue('empty')
             row['links']=links
@@ -358,6 +358,7 @@ class StarPublication:
         self.books=[]
         self.lookup={}
         self.assets={}
+        self.pictures={}
         self.search={}
         self.entries={}
         self.ready=set()
@@ -370,7 +371,7 @@ class StarPublication:
                 # Resolve media only within this edition's own approval list.
                 allowed={ref:self.rows[ref] for ref in row.get('links',[])}
                 allowed[p]=row
-                book=edition(allowed,p,copies)
+                book=edition(allowed,p,copies,self.pictures)
                 main=book['id']
                 if main in self.lookup or not hex_id(main,24):
                     raise SourceIssue('corrupt')
@@ -382,9 +383,8 @@ class StarPublication:
                 self.entries[main]=(book,editions)
                 editions.append(main)
                 for img in allowed.values():
-                    if img['spec']['kind'] in ('gallery','pdf'):
-                        for i,digest in enumerate(img['copies']):
-                            self.assets['/media/'+page_id(img,i)]=digest
+                    for asset,digest in frames_for(img):
+                        self.assets['/media/'+asset]=digest
                 if p==g['path']:
                     self.books.append(brief)
                     text=' '.join(b['text'] for b in book['blocks'])

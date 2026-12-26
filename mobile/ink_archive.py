@@ -3,7 +3,9 @@ the mobile host. Resolve an exact local source, then reuse the desktop capture
 lock, mapping checks, pre-write backups, two-file commit and read-back.
 """
 from datetime import datetime
+import base64
 import json
+import picture_notes
 import os
 import re
 
@@ -24,7 +26,7 @@ META={'time','capture_source','type','quote_hash','location_hint','confidence','
 
 
 def records(doc,rows,text):
-    """Export only anchored text annotations in the actual annotation section.
+    """Export anchored text and verified current picture annotations in the actual annotation section.
     A loose matching heading in a summary or an attachment cannot be deleted.
     Never forward raw Markdown, paths, counters, or unselected context.
     """
@@ -46,6 +48,17 @@ def records(doc,rows,text):
             continue
         fields=[m.groups() for t in block[2].splitlines() if (m:=annotations.META.match(t))]
         attrs=dict(fields)
+        if row.get('picture'):
+            token=row['picture']['picture']
+            if token not in getattr(text,'pictures',()) or not attrs.keys()<=picture_notes.META:
+                continue
+            mobile=MOBILE.fullmatch(row['id'])
+            mark=mobile[1] if mobile else key('record',doc['path'],row['id'])
+            guard(mark not in result)
+            public=dict(mark=mark,seal=key('block',doc['path'],block[0].rstrip('\r\n')),
+                        picture=token,idea=row['idea'],remove=picture_notes.removable(row,block))
+            result[mark]=(public,block,row)
+            continue
         if (len(fields)!=len(attrs) or not attrs.keys()<=META or
             attrs.get('type') not in ('highlight','highlight-with-note') or
             ('html_anchor' in attrs or 'qingyue_anchor' in attrs) and not row['anchor']):
@@ -69,7 +82,7 @@ def records(doc,rows,text):
         result[mark]=(public,block,row)
     ranges={}
     for item,_,_ in result.values():
-        pos=item['start'],item['end']
+        pos=item.get('picture') or (item['start'],item['end'])
         if pos in ranges:
             item['remove']=ranges[pos]['remove']=False
         ranges[pos]=item
@@ -119,7 +132,27 @@ class Archive:
         except FileNotFoundError:
             return {}
 
-    def apply(self,index,source,rev,db,index_rev,doc,rows,text,task,entries):
+    def frame(self,data,task,exchange):
+        op=task.get('op') or {}
+        if not op.get('snapshot'):
+            return
+        guard(op['op']=='create' and op['anchor']['kind']=='image' and hex_id(op['snapshot'],64))
+        size=None
+        frame=bytearray()
+        while size is None or len(frame)<size:
+            self.check(data)
+            query=dict(code=task['code'],body=task['body'],ticket=task['ticket'],
+                       event=op['event'],offset=len(frame))
+            reply=exchange(data['pin'],data['secret'],kind='ink-frame',query=query)
+            if size is None:size=reply['size']
+            guard(type(size) is int and 0<size<=6<<20 and size==reply['size'])
+            part=base64.b64decode(reply['part'],validate=True)
+            guard(len(part)==min(384<<10,size-len(frame)))
+            frame.extend(part)
+        guard(sha(frame)==op['snapshot'])
+        return bytes(frame)
+
+    def apply(self,index,source,rev,db,index_rev,doc,rows,text,task,entries,frame=None):
         op=task['op']
         if not op:
             return 'snapshot',doc,entries
@@ -144,14 +177,28 @@ class Archive:
         if op['op']=='create':
             guard(event==mark)
             anchor=op['anchor']
-            pos=text.locate(anchor['exact'],anchor)
-            if mark in entries or not pos or any((v[0]['start'],v[0]['end'])==pos for v in entries.values()):
-                return 'changed',doc,entries
-            exact=text.anchor(*pos)
             html=source['source_kind']=='html'
-            quote,_,exact=capture._selection(dict(quote=exact['exact'],anchor=exact),html)
             original=old if doc else capture._template(source,stamp)
-            new,_=capture._append(original,rows,quote,'',exact,html,stamp,mobile_id=mark)
+            picture=None
+            if anchor.get('kind')=='image':
+                token=anchor['picture']
+                guard(hex_id(token,32) and token in text.pictures and frame and sha(frame)==op['snapshot'])
+                same=[v for v in entries.values() if v[0].get('picture')==token]
+                if mark in entries:
+                    return 'changed',doc,entries
+                if same:
+                    if len(same)==1 and not task['archiveOnly']:
+                        return 'duplicate',doc,entries
+                    return 'changed',doc,entries
+                quote,picture=picture_notes.markup(index.store,token,frame)
+                exact=None
+            else:
+                pos=text.locate(anchor['exact'],anchor)
+                if mark in entries or not pos or any((v[0].get('start'),v[0].get('end'))==pos for v in entries.values()):
+                    return 'changed',doc,entries
+                exact=text.anchor(*pos)
+                quote,_,exact=capture._selection(dict(quote=exact['exact'],anchor=exact),html)
+            new,_=capture._append(original,rows,quote,'',exact,html,stamp,mobile_id=mark,picture=picture)
         else:
             entry=entries.get(mark)
             if (not entry or op['base']!=entry[0]['seal'] or
@@ -169,13 +216,18 @@ class Archive:
         saved=capture._commit(index,path,original_rev,new,index_rev,updated,origin,rev)
         return 'ok',saved,preview
 
-    def process(self,data,vault,path,task):
+    def process(self,data,vault,path,task,frame=None):
         index=self.client.index
         spec=vault.spec(path)
         raw=vault.read_star(path,spec)
         _,body=extract(path,spec['kind'],raw)
         guard(sha(encode(body))==task['body'])
         text=Text(body['blocks'])
+        # Only exchange the tokens selected by the authenticated publication.
+        # Never fetch surrounding files to determine visibility on the phone.
+        text.pictures=set(task.get('pictures',[]))
+        if task.get('archivePicture'):
+            text.pictures.add(task['archivePicture'])
         with capture.LOCK:
             self.check(data)
             source,rev=capture._source(index,path)
@@ -185,7 +237,7 @@ class Archive:
             entries=records(doc,rows,text)
             vault.verify_one(path,spec)
             self.check(data)
-            result,doc,entries=self.apply(index,source,rev,db,index_rev,doc,rows,text,task,entries)
+            result,doc,entries=self.apply(index,source,rev,db,index_rev,doc,rows,text,task,entries,frame)
             guard(len(entries)<=MAX_MARKS)
             if result=='changed' and task['draft']:
                 # A quote edited out before the laptop came online, or a
@@ -231,7 +283,8 @@ class Archive:
             try:
                 while limit:
                     self.check(data)
-                    report=self.process(data,vault,path,task)
+                    frame=self.frame(data,task,exchange)
+                    report=self.process(data,vault,path,task,frame)
                     self.check(data)
                     limit-=1
                     reply=exchange(data['pin'],data['secret'],kind='ink',report=report)

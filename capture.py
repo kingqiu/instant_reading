@@ -12,7 +12,7 @@ from pathlib import PurePosixPath
 import annotations
 from annotations import guard
 from retrieval import fold
-from storage import StoreError, allowed
+from storage import StoreError, allowed, picture_path
 
 ROOT = 'Learning/reading-notes'
 RECORD = re.compile(re.escape(ROOT) + r'/[0-9]{4}/(?:0[1-9]|1[0-2])/[^/]+\.md')
@@ -261,13 +261,15 @@ def _duplicate(items,quote,anchor,force):
     return ambiguous
 
 
-def _append(original,rows,quote,idea,anchor,html,stamp,*,mobile_id=None):
+def _append(original,rows,quote,idea,anchor,html,stamp,*,mobile_id=None,picture=None):
     """Insert before the next section. Keep the surrounding text and line endings."""
     headings = list(re.finditer(r'^## 标注记录[ \t]*\r?$',original,re.M))
     guard(len(headings)==1)
     end = re.compile(r'^## ',re.M).search(original,headings[0].end())
     pos = end.start() if end else len(original)
     style = 'highlight-with-note' if idea else 'highlight'
+    if picture:
+        style='image-note'
     digest = _hash(f'{stamp}:{quote}:{idea}:{style}:')
     ident = 'ann_'+stamp[:10].replace('-','')+'_'+stamp[11:19].replace(':','')+'_'+digest[:4]
     if mobile_id is not None:
@@ -278,8 +280,17 @@ def _append(original,rows,quote,idea,anchor,html,stamp,*,mobile_id=None):
         ident = ident.rsplit('_',1)[0]+'_'+secrets.token_hex(4)
     lines = ['### '+ident,'','- time: '+stamp,'- capture_source: qingyue',
              '- type: '+style,'- quote_hash: q_'+_hash(quote),'- location_hint: ',
-             '- confidence: '+('high' if anchor else 'low')]
-    if anchor:
+             '- confidence: '+('high' if anchor or picture else 'low')]
+    if picture:
+        src=picture_path(picture['snapshot'])
+        guard(not anchor and quote=='![['+src+']]')
+        lines.extend(['- media_type: image','- media_src: '+_json(src),
+                      '- media_alt: "正文配图"','- media_index: ', '- media_hash: m_'+_hash(src),
+                      '- qingyue_picture: '+_json(picture)])
+        if html:
+            lines.append('- html_anchor: '+_json(dict(kind='image',version=1,hash=picture['snapshot'],
+                         context='',source='embedded-image',snapshot=src)))
+    elif anchor:
         lines.append(('- html_anchor: ' if html else '- qingyue_anchor: ')+_json(anchor))
     else:
         lines.append('- qingyue_unlocated: true')
@@ -301,7 +312,7 @@ def _append(original,rows,quote,idea,anchor,html,stamp,*,mobile_id=None):
     guard([keep(row) for row in result if row['id']!=ident]==[keep(row) for row in rows])
     created = [row for row in result if row['id']==ident]
     guard(len(created)==1 and created[0]['quote']==quote and created[0]['idea']==idea
-          and created[0]['anchor']==anchor and created[0]['safe'],
+          and created[0]['anchor']==anchor and created[0].get('picture')==picture and created[0]['safe'],
           '无法完整保留引文或备注，请调整选区或改用普通段落。')
     return text,created[0]
 

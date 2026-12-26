@@ -1,13 +1,32 @@
 """Read existing Reading Capture records. Append only within one verified block."""
 import re, hashlib, json
 from datetime import datetime
-from storage import StoreError
+from storage import StoreError, picture_path
 from retrieval import describe
 
 BLOCK = re.compile(r'^### (ann_[^\r\n]*)\r?\n(.*?)(?=^## |^### ann_|\Z)',re.M|re.S)
 META = re.compile(r'^-\s+([^:]+):\s*(.*)$')
 def guard(ok,message='记录结构不明确，未保存。请复制草稿并核对原记录。'):
     if not ok: raise StoreError(409,message)
+
+def marked_picture(block,quote):
+    """Recognize only new, self-consistent Qingyue records, never plugin media by itself."""
+    fields=[m.groups() for line in block.splitlines() if (m:=META.match(line))]
+    attrs=dict(fields)
+    if (len(attrs)!=len(fields) or attrs.get('type')!='image-note' or
+            attrs.get('capture_source')!='qingyue' or attrs.get('media_type')!='image'):
+        return
+    try:
+        value=json.loads(attrs['qingyue_picture'])
+        if (isinstance(value,dict) and value.keys()=={'version','kind','picture','snapshot'} and
+                value['version']==1 and value['kind']=='image' and isinstance(value['picture'],str) and
+                re.fullmatch('[0-9a-f]{32}',value['picture'])):
+            src=picture_path(value['snapshot'])
+            if quote=='![['+src+']]' and json.loads(attrs['media_src'])==src:
+                return value
+    except (KeyError,ValueError,RecursionError,StoreError):
+        pass
+
 
 def parse(text):
     """Mirror the quote/note transitions in Reading Capture parseAnnotationsFromReadingNote."""
@@ -43,9 +62,16 @@ def parse(text):
             elif mode=='quote':quote.append('')
         q=re.sub(r'^=+\s*|\s*=+$','','\n'.join(quote).strip())
         n='\n'.join(notes).strip()
+        extra={}
+        if '- qingyue_picture:' in m[2]:
+            image=marked_picture(m[2],q)
+            if image and not anchor and not unlocated:
+                extra['picture']=image
+            else:
+                safe=False
         yield dict(id=m[1],quote=q,idea=n,time=stamp,marker=marker,
                    safe=bool(safe and marker<=1 and (q or n) and re.fullmatch(r'ann_[\w-]+',m[1])),
-                   anchor=anchor,unlocated=unlocated,end=m.end())
+                   anchor=anchor,unlocated=unlocated,end=m.end(),**extra)
 
 def record(index,path):
     docs,paths,*_=index.data

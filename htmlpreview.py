@@ -135,7 +135,10 @@ class _Reader(HTMLParser):
                 pass
             elif name not in _ATTR and not re.fullmatch(r'data-[a-z0-9_-]+', name):
                 continue
-            kept[name] = val
+            if name!='data-qy-figure':
+                kept[name] = val
+        if tag in ('img','svg'):
+            kept['data-qy-figure']='%d-%d'%self.getpos()
         if tag == 'img':
             if 'src' not in kept:
                 lazy = dict(attrs).get('data-src') or ''

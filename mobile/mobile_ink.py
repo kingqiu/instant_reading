@@ -1,7 +1,8 @@
-"""Personal underlines. This controller sees only previously published text.
+"""Personal marks. This controller sees only previously published text and frames.
 No filesystem path, raw archive block, neighbor or account is a reader argument.
 All methods are serialized by Cabinet.lock, including the desktop handoff.
 """
+import base64
 import copy
 import json
 import os
@@ -11,12 +12,14 @@ from ink_text import Text, MAX_IDEA, shareable, thought
 from mobile_store import atomic_write, private_file, hex_id, DAY, REMEMBER_DAYS
 from star_source import nfc, TEXT, work
 from transport import Refusal, encode, require
-from vault_source import key
+from vault_source import key, SourceIssue
+from shelf_snapshot import Copies
 
 LIMIT = 24 << 20
 MAX_MARKS = 1500
 MAX_OUTBOX = 400
 FIELDS = {
+    'picture': {'event','picture'},
     'receipt': {'event'}, 'list': set(), 'shelf': {'entry'}, 'idea': {'mark','seal'}, 'create': {'event','start','end'},
     'append': {'event','mark','seal','value'}, 'remove': {'event','mark','seal'},
     'undo': {'event','creation'}, 'dismiss': {'notice'}
@@ -54,10 +57,17 @@ def apply(page):
 def visible(text,page):
     for uid,item in apply(page).items():
         a=item['anchor']
-        pos=text.locate(a['exact'],a)
-        if pos:
-            yield dict(mark=uid,start=pos[0],end=pos[1],hasIdea=bool(item['idea']),
-                       remove=item['remove'] and not item['idea'],seal=item.get('ticket',item['seal']))
+        if a.get('kind')=='image':
+            if a['picture'] not in getattr(text,'pictures',()):
+                continue
+            position=dict(picture=a['picture'])
+        else:
+            pos=text.locate(a['exact'],a)
+            if not pos:
+                continue
+            position=dict(start=pos[0],end=pos[1])
+        yield dict(mark=uid,hasIdea=bool(item['idea']),remove=item['remove'] and not item['idea'],
+                   seal=item.get('ticket',item['seal']),**position)
 
 
 class InkShelf:
@@ -82,22 +92,27 @@ class InkShelf:
         self.books={}
         self.allowed={}
         self.cached=None
+        self.pictures={}
+        self.authorized={}
         self.prior_zh={}
         self.prior_check={}
         if view is None:
             return
         stars=getattr(view,'stars',None)
         directory=getattr(view,'directory',view)
-        def register(path,row):
+        def register(path,row,publication):
             uid=row['id']
             if uid in view.lookup and row['spec']['kind'] in TEXT:
                 self.books[uid]=(edition(path),row['copies'][0])
                 self.allowed.setdefault(self.books[uid],uid)
+                ids=getattr(publication,'pictures',{}).get(uid,[])
+                self.pictures[uid]=ids
+                self.authorized.setdefault(self.books[uid],set()).update(i for i in ids if i)
         if stars and stars.vault:
             self.vault=stars.vault['id']
             ranks={}
             for path,row in stars.rows.items():
-                register(path,row)
+                register(path,row,stars)
                 if row['id'] in self.books:
                     ranks[row['id']]=work(path)[1]
             # Only already-published translations in the very same star group.
@@ -117,7 +132,7 @@ class InkShelf:
                 return
             self.vault=vid
             for path,row in directory.manifest['rows'].items():
-                register(path,row)
+                register(path,row,directory)
 
     def options(self):
         self.mount()
@@ -197,14 +212,17 @@ class InkShelf:
         self.pages=pages
 
     def text(self,uid):
-        pair=self.books[uid]
-        if not self.cached or self.cached[0]!=pair:
+        if not self.cached or self.cached[0]!=uid:
             value=self.view.fetch('book',uid)['book']
-            self.cached=(pair,Text(value['blocks']))
+            text=Text(value['blocks'])
+            text.pictures=self.pictures.get(uid,[])
+            self.cached=(uid,text)
         return self.cached[1]
 
     @staticmethod
     def summary(text,page,**fields):
+        if getattr(text,'pictures',None):
+            fields['pictures']=text.pictures
         return dict(lines=list(visible(text,page)),notice=page['notice'],rev=page['rev'],**fields)
 
     def marked_prior(self,book):
@@ -214,11 +232,12 @@ class InkShelf:
         page=self.pages.get(self.books[prior][0])
         if not page:
             return
-        # Cache only a yes/no within this immutable publication and page
+        # Cache only marker presence/type within this immutable publication and page
         # revision. Every call still requires the requesting browser's epoch.
         checked=self.prior_check.get(prior)
         if not checked or checked[0]!=page['rev']:
-            checked=(page['rev'],next(visible(self.text(prior),page),None) is not None)
+            row=next(visible(self.text(prior),page),None)
+            checked=(page['rev'],row is not None,bool(row and 'picture' in row))
             self.prior_check[prior]=checked
         if checked[1]:
             return prior
@@ -256,6 +275,8 @@ class InkShelf:
                     old=self.pages[self.books[prior][0]]
                     return dict(self.summary(self.text(prior),old),selected=ref)
                 result['markedEdition']=ref
+                if self.prior_check[prior][2]:
+                    result['priorPicture']=True
             return result
         page=copy.deepcopy(page)
         if op=='dismiss':
@@ -276,9 +297,16 @@ class InkShelf:
             return self.summary(text,page,mark=previous['mark'],duplicate=previous['op']=='duplicate')
         stamp=int(self.store.clock())
         action=dict(op=op,event=event,time=stamp,body=body,destination=self.destination())
-        if op=='create':
-            anchor=text.anchor(args['start'],args['end'])
-            match=next((m for m in visible(text,page) if m['start']==args['start'] and m['end']==args['end']),None)
+        if op in ('create','picture'):
+            if op=='picture':
+                token=args['picture']
+                require(hex_id(token,32) and text.pictures.count(token)==1,409,'changed')
+                anchor=dict(kind='image',version=1,picture=token)
+                match=next((m for m in visible(text,page) if m.get('picture')==token),None)
+            else:
+                anchor=text.anchor(args['start'],args['end'])
+                match=next((m for m in visible(text,page)
+                            if m.get('start')==args['start'] and m.get('end')==args['end']),None)
             if match:
                 # A lost reply retried after the original line was removed
                 # must never create a replacement or make it undoable.
@@ -287,6 +315,9 @@ class InkShelf:
                 return self.summary(text,page,mark=match['mark'],duplicate=True)
             target=event
             require(target not in apply(page),409,'already')
+            if op=='picture':
+                action['snapshot']=self.pin(book,text.pictures.index(token))
+                action['op']=op='create'
             action['anchor']=anchor
         elif op=='undo':
             creation=args['creation']
@@ -350,8 +381,54 @@ class InkShelf:
         peer=self.peer()
         return key('archive',peer['secret']) if peer else ''
 
+    def pins(self):
+        # Acknowledged but not yet archived. No reader endpoint or media URL
+        # can resolve this separate, private, content-addressed store.
+        return Copies(self.store.root,'ink-pins-'+self.vault)
+
+    def pin(self,book,slot):
+        try:
+            media=self.view.fetch('book',book)['book']['media'][slot]
+            frame=base64.b64decode(self.view.fetch('media',media['url'])['image'],validate=True)
+            require(0<len(frame)<=6<<20 and frame.startswith(b'\xff\xd8\xff') and frame.endswith(b'\xff\xd9'),
+                    409,'changed')
+            return self.pins().save(frame)
+        except (IndexError,KeyError,OSError,ValueError):
+            raise Refusal(503,'ink-storage') from None
+
+    def frame(self,vault,query):
+        # The sole authenticated desktop peer can request the *current head*
+        # by ticket and event. Never accept a digest, URL or path as a selector.
+        with self.store.lock:
+            require(self.access() and self.vault==vault,403,'ink-denied')
+            require(type(query) is dict and query.keys()=={'code','body','event','ticket','offset'})
+            self.load()
+            code,body,offset=query['code'],query['body'],query['offset']
+            require(hex_id(code,32) and hex_id(body,64) and type(offset) is int and
+                    0<=offset<6<<20 and offset%(384<<10)==0)
+            task=self.task(code,body)
+            op=task.get('op')
+            require(op and task.get('ticket')==query['ticket'] and op['event']==query['event']
+                    and op['op']=='create' and op.get('snapshot') and
+                    (not op['destination'] or op['destination']==self.destination()),409,'changed')
+            try:
+                frame=self.pins().load(op['snapshot'],6<<20)
+            except (OSError,ValueError):
+                raise Refusal(503,'ink-storage') from None
+            require(offset<len(frame))
+            return dict(part=base64.b64encode(frame[offset:offset+(384<<10)]).decode('ascii'),size=len(frame))
+
+    def release(self,snapshot):
+        if snapshot and not any(i.get('snapshot')==snapshot for p in self.pages.values() for i in p['queue']):
+            try:
+                if hex_id(snapshot,64):
+                    (self.pins().root/snapshot).unlink(missing_ok=True)
+            except (OSError,ValueError):
+                pass
+
     def ticket(self,code,body,page):
-        return key('ink',self.access(),code,body,page['rev'],(code,body) in self.allowed)
+        return key('ink',self.access(),code,body,page['rev'],(code,body) in self.allowed,
+                   sorted(self.authorized.get((code,body),())))
 
     def task(self,code,body):
         page=self.pages.get(code,fresh())
@@ -365,10 +442,18 @@ class InkShelf:
             # The desktop can keep an unplaceable quote for manual review.
             # Never include other records or previously written thoughts.
             anchor=op.get('anchor') or page['records'].get(op['mark'],{}).get('anchor')
-            draft=dict(quote=anchor['exact'] if anchor else '',
+            draft=dict(quote=anchor.get('exact','') if anchor else '',
                        values=[e['value'] for e in page['queue']
                                if e['mark']==op['mark'] and e['op']=='append'])
-        return dict(code=code,body=body,ticket=self.ticket(code,body,page),
+        extra={}
+        pictures=self.authorized.get((code,body))
+        if pictures:
+            extra['pictures']=sorted(pictures)
+        if op:
+            anchor=op.get('anchor') or page['records'].get(op['mark'],{}).get('anchor',{})
+            if anchor.get('kind')=='image':
+                extra['archivePicture']=anchor['picture']
+        return dict(code=code,body=body,ticket=self.ticket(code,body,page),**extra,
                     known=bool(page['records']),op=op,archiveOnly=archive_only,draft=draft)
 
     def tasks(self,vault):
@@ -382,7 +467,6 @@ class InkShelf:
             self.load()
             slots=list(self.allowed)
             start=self.cursor%max(1,len(slots))
-            self.cursor+=256
             ready=[p for p in slots if self.pages.get(p[0],{}).get('queue')]
             # Removing the last reading grant immediately removes the book,
             # but must not strand confirmed edits made while the laptop slept.
@@ -390,15 +474,27 @@ class InkShelf:
             visible_codes={code for code,_ in slots}
             ready.extend((code,page['queue'][0]['body']) for code,page in self.pages.items()
                          if page['queue'] and code not in visible_codes)
-            keys=dict.fromkeys(ready+slots[start:start+256])
+            # Image positions add variable-size metadata. Advance by the
+            # inspected slots, not a fixed stride: never skip the head of a
+            # small shelf or starve a full batch's unvisited tail.
             result=[]
             size=0
-            for code,body in keys:
+            priority=set(ready)
+            for code,body in dict.fromkeys(ready):
                 task=self.task(code,body)
                 if not task.get('ticket'):continue
                 size+=len(encode(task))
-                if size>1<<20:break
+                if size>1<<20:return result
                 result.append(task)
+            for offset in range(min(256,len(slots))):
+                slot=slots[(start+offset)%len(slots)]
+                if slot not in priority:
+                    task=self.task(*slot)
+                    if task.get('ticket'):
+                        size+=len(encode(task))
+                        if size>1<<20:break
+                        result.append(task)
+                self.cursor=start+offset+1
             return result
 
     def accept(self,vault,report):
@@ -418,7 +514,7 @@ class InkShelf:
             page=copy.deepcopy(self.pages.get(code,fresh()))
             queue=page['queue']
             require(report['event']==(queue[0]['event'] if queue else ''),409,'changed')
-            require(report['result'] in (('ok','changed') if queue else ('snapshot',)) and
+            require(report['result'] in (('ok','changed','duplicate') if queue else ('snapshot',)) and
                     hex_id(report['source'],32) and type(report['records']) is list and
                     len(report['records'])<=MAX_MARKS)
             if expected['archiveOnly']:
@@ -433,12 +529,25 @@ class InkShelf:
             else:
                 text=self.text(self.allowed[code,body])
                 marks={}
+            eligible=self.authorized.get((code,body),set()).copy()
+            if queue:
+                head=queue[0]
+                anchor=head.get('anchor') or page['records'].get(head['mark'],{}).get('anchor',{})
+                if anchor.get('kind')=='image':
+                    # The just archived image may have been replaced while the
+                    # computer was asleep. Acknowledge only this exact old mark.
+                    eligible.add(anchor['picture'])
             for item in report['records']:
-                require(type(item) is dict and item.keys()=={'mark','seal','start','end','idea','remove'}
+                require(type(item) is dict and item.keys() in (
+                        {'mark','seal','start','end','idea','remove'},{'mark','seal','picture','idea','remove'})
                         and hex_id(item['mark'],32) and item['mark'] not in marks and
                         hex_id(item['seal'],32) and shareable(item['idea']) and type(item['remove']) is bool)
-                marks[item['mark']]=dict(idea=item['idea'],seal=item['seal'],remove=item['remove'],
-                                         anchor=text.anchor(item['start'],item['end']))
+                if 'picture' in item:
+                    require(hex_id(item['picture'],32) and item['picture'] in eligible,409,'changed')
+                    anchor=dict(kind='image',version=1,picture=item['picture'])
+                else:
+                    anchor=text.anchor(item['start'],item['end'])
+                marks[item['mark']]=dict(idea=item['idea'],seal=item['seal'],remove=item['remove'],anchor=anchor)
                 old=page['records'].get(item['mark'])
                 if old and old['seal']==item['seal'] and 'ticket' in old:
                     marks[item['mark']]['ticket']=old['ticket']
@@ -446,7 +555,26 @@ class InkShelf:
                 op=queue.pop(0)
                 target=op['mark']
                 row=marks.get(target)
-                if report['result']=='ok':
+                if report['result']=='duplicate':
+                    # Desktop marked this same image before receiving our
+                    # create. Preserve later thoughts, but never let a delayed
+                    # undo remove the other device's independent record.
+                    require(op.get('snapshot') and not expected['archiveOnly'] and not row,409,'changed')
+                    found=[m for m,v in marks.items() if v['anchor']==op['anchor']]
+                    require(len(found)==1,409,'changed')
+                    other=found[0]
+                    receipt=page['receipts'][op['event']]
+                    receipt.update(op='duplicate',mark=other)
+                    for follower in list(queue):
+                        if follower['mark']!=target:continue
+                        if follower['op']=='remove':
+                            queue.remove(follower)
+                            continue
+                        follower['mark']=other
+                        page['receipts'][follower['event']]['mark']=other
+                        if follower.get('base')==op['event']:
+                            follower['base']=marks[other]['seal']
+                elif report['result']=='ok':
                     require((not row if op['op']=='remove' else
                              row and (op['op']=='create' or row['idea'].endswith(op['value']))),409,'changed')
                     if op['op']=='create':
@@ -470,4 +598,6 @@ class InkShelf:
             if (report['event'] or marks!=page['records'] or page['source']!=report['source']):
                 page.update(records=marks,source=report['source'])
                 self.save(code,page)
+                if report['event'] and report['result']!='changed':
+                    self.release(op.get('snapshot'))
             return self.task(code,body)

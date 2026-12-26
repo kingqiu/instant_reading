@@ -217,9 +217,9 @@ class ComputerLink:
         require(type(packet) is dict and type(packet.get('payload')) is dict)
         payload=packet['payload']
         kind=payload.get('kind')
-        require(kind in ('probe','connect','sync','ink'))
+        require(kind in ('probe','connect','sync','ink','ink-frame'))
         fields={'probe':{'pin','attempt'},'connect':{'samples','client'},'sync':{'seq','ops'},
-                'ink':{'report'}}
+                'ink':{'report'},'ink-frame':{'query'}}
         require(payload.keys()=={'kind','nonce','ts'}|fields[kind] and
                 type(payload['nonce']) is str and re.fullmatch('[a-f0-9]{32}',payload['nonce'])
                 and type(payload['ts']) is int)
@@ -284,9 +284,12 @@ class ComputerLink:
                 self.clear()
             else:
                 current_peer=live['peer']
-                if kind=='ink':
+                if kind in ('ink','ink-frame'):
                     require(current_peer and current_peer['secret']==secret and current_peer['pin']==pin,
                             403,'closed')
+                    if kind=='ink-frame':
+                        chunk=self.app.store.ink.frame(live['vault']['id'],payload['query'])
+                        return self.response(secret,payload,dict(pin=pin,**chunk))
                     following=self.app.store.ink.accept(live['vault']['id'],payload['report'])
                     return self.response(secret,payload,dict(pin=pin,following=following))
                 seq=payload['seq']

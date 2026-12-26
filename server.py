@@ -16,6 +16,8 @@ from star_client import DesktopStars
 from transport import Refusal
 WEB=HERE/'web'
 STATIC={'/':'index.html',**{'/web/'+x:x for x in ('style.css','app.js','minutes.js','minutes-people.js','visibility.js','visibility.css','selection.js','quick.js','quick.css','render.js','lake.svg','vendor/marked.umd.js')}}
+STATIC['/web/pictures.js']='pictures.js'
+STATIC['/web/pictures.css']='pictures.css'
 STATIC['/web/resident.js']='resident.js'
 STATIC['/web/stars.js']='stars.js'
 STATIC['/web/stars.css']='stars.css'
@@ -312,6 +314,10 @@ class Handler(BaseHTTPRequestHandler):
                 if action=='/capture-context':return self.result(capture.context(idx,p))
                 if action=='/capture-undo':return self.result(capture.undo(idx,a))
                 return self.result(capture.save(idx,a))
+        if action in ('/picture-list','/picture-open','/picture-save','/picture-remove'):
+            import picture_notes
+            with s.gate, _allow_download():
+                return self.result(picture_notes.dispatch(idx,action,a))
         if action=='/annotations':return self.result(annotations.listing(idx,p))
         if action in ('/addition-preview','/addition-save'):
             return self.result(annotations.submit(idx,a,action=='/addition-save'))
@@ -339,6 +345,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def media(self,args):
         s=self.server;idx=s.index
+        if 'snapshot' in args:
+            with s.gate, _allow_download():
+                return self.send(s.store.picture(args['snapshot']),'image/jpeg')
         p=args.get('path','');docs=idx.data[0]
         if 'target' in args:
             matches=idx.resolve(p,args['target'])

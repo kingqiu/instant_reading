@@ -129,7 +129,7 @@ function seal(reason, remember = false) {
   $('sectionFilter').hidden=true;
   for (const id of ['device','resumeTitle','savedAt','total','invitation','intro','begin','toast']) $(id).textContent = '';
   gate(reason);
-  if (ink?.waiting && reason==='offline') $('hint').textContent+=' 划线或想法待保存，请勿关闭页面。';
+  if (ink?.waiting && reason==='offline') $('hint').textContent+=' 标注或想法待保存，请勿关闭页面。';
 }
 
 function schedule(delay) {
@@ -377,7 +377,7 @@ $('dismissTip').onclick = () => { $('pairedTip').hidden = true; };
 $('pairOptions').onclick = () => {
   $('forget').textContent = '退出配对';
   if(offline?.active)$('forgetNote').textContent='退出将清空本机副本'+
-    (offline.count?'和 '+offline.count+' 条未送达或待核对的划线':'')+'，需在 Mac 上重新批准。';
+    (offline.count?'和 '+offline.count+' 条未送达或待核对的标注':'')+'，需在 Mac 上重新批准。';
   $('trustSheet').showModal();
 };
 $('done').onclick = () => $('trustSheet').close();
@@ -641,7 +641,12 @@ function article() {
     inserts.get(at).push(media);
   }
   function insert(at) {
-    for (const media of inserts.get(at)||[]) text.append(figure(media));
+    for (const media of inserts.get(at)||[]) {
+      const frame=figure(media);
+      if(ink)frame.dataset.figure=String(book.media.indexOf(media));
+      text.append(frame);
+    }
+    if(book.missingFigures?.includes(at))text.append(el('aside','mediaMissing','这处配图暂时无法安全显示。'));
   }
   insert(0);
   book.blocks.forEach((block,index) => {
@@ -773,7 +778,7 @@ async function flushReading(){
 
 function alternate(){
   const marked=ink?.markedEdition;
-  if(marked&&findBook(book)?.editions?.some(e=>same(e,marked)))return {...marked,label:'看划线版'};
+  if(marked&&findBook(book)?.editions?.some(e=>same(e,marked)))return {...marked,label:ink.priorPicture?'看标注版':'看划线版'};
   return book?.alternate;
 }
 function showAlternate(){

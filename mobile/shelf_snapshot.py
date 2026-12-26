@@ -13,6 +13,7 @@ from mobile_store import atomic_write, private_dir, private_file, hex_id
 from reader_service import fold, summary
 from shelf_raster import Rasterizer
 from shelf_text import extract, clean
+from ink_picture import VECTOR, EMBED, identity, digest
 from transport import encode, require, MAX_MESSAGE
 from vault_source import SourceIssue, Vault, owner, key, normalized, parts
 
@@ -75,13 +76,30 @@ class Copies:
         saved=[]
         size=0
         if kind in ('md','html'):
-            title,body=extract(path,kind,raw)
+            inline={}
+            title,body=extract(path,kind,raw,inline=inline)
             encoded=encode(body)
             if len(encoded)>8<<20:
                 raise SourceIssue('large')
             size=len(encoded)
             saved.append(self.save(encoded))
             count=len(body['blocks'])
+            positions={}
+            for ref,data in inline.items():
+                if stop():
+                    raise SourceIssue('cancelled')
+                try:
+                    frames=list(raster.frames('vector' if ref.startswith(VECTOR) else 'gallery',data))
+                except SourceIssue as exc:
+                    if exc.reason!='format':raise
+                    continue
+                if len(frames)!=1:
+                    continue
+                size+=len(frames[0])
+                if size>MAX_TEXT:
+                    raise SourceIssue('capacity')
+                positions[ref]=len(saved)
+                saved.append(self.save(frames[0]))
         else:
             title=clean(PurePosixPath(path).stem)[:180]
             for frame in raster.frames(kind,raw):
@@ -95,12 +113,14 @@ class Copies:
         if not title or not count:
             raise SourceIssue('format')
         return dict(id=secrets.token_hex(12),seed=secrets.token_hex(16),spec=spec,title=title,
-                    count=count,copies=saved,bytes=size,screened=True)
+                    count=count,copies=saved,bytes=size,screened=True,pictureFormat=1,
+                    **(dict(inline=positions,textBytes=len(encoded)) if kind in ('md','html') else dict(hash=digest(raw))))
 
 
 def check_limits(rows):
     if (len(rows)>MAX_ITEMS or sum(r['bytes'] for r in rows.values())>MAX_TOTAL or
-            sum(r['bytes'] for r in rows.values() if r['spec']['kind'] in ('md','html'))>MAX_TEXT):
+            sum(r.get('textBytes',r['bytes']) for r in rows.values()
+                if r['spec']['kind'] in ('md','html'))>MAX_TEXT):
         raise SourceIssue('capacity')
 
 
@@ -126,26 +146,42 @@ def project(copies,record,rules,previous,automatic,registry,stop,progress):
             if title!=row['title'] or [hashlib.sha256(encode(body)).hexdigest()]!=row['copies']:
                 raise SourceIssue('stale')
             return dict(row,screened=True)
+        if not row.get('pictureFormat') and spec['kind'] in ('md','html','gallery'):
+            # Only a byte-identical approved file version may be re-rendered.
+            # Its ID/seed and the reader's text progress survive the upgrade.
+            try:
+                updated=copies.convert(vault,path,spec,rules,raster,stop)
+            except SourceIssue as exc:
+                if exc.reason in ('cancelled','space','capacity','corrupt'):
+                    raise
+                return row
+            except OSError:
+                return row
+            return dict(updated,id=row['id'],seed=row['seed'])
         return row
-    if automatic:
-        # No newly added or changed manual material can ride along on a sync.
-        # A disappeared or changed source loses its old publication.
-        with vault.root() as root:
-            for path,row in entries.items():
-                if stop():
-                    raise SourceIssue('cancelled')
-                folder=owner(rules,path)
-                if folder and not rules[folder]['auto']:
-                    try:
-                        vault.check(path,row['spec'],root,folder,rules[folder]['id'])
-                        rows[path]=reuse(path,row)
-                    except (OSError,SourceIssue):
-                        issues[path]='manual'
-    if len(incoming)>MAX_ITEMS:
-        raise SourceIssue('capacity')
     raster=Rasterizer()
-    size=sum(row['bytes'] for row in rows.values())
     try:
+        if automatic:
+            # No newly added or changed manual material can ride along on a sync.
+            # A disappeared or changed source loses its old publication.
+            with vault.root() as root:
+                for path,row in entries.items():
+                    if stop():
+                        raise SourceIssue('cancelled')
+                    folder=owner(rules,path)
+                    if folder and not rules[folder]['auto']:
+                        try:
+                            vault.check(path,row['spec'],root,folder,rules[folder]['id'])
+                            rows[path]=reuse(path,row)
+                        except SourceIssue as exc:
+                            if exc.reason in ('cancelled','space','capacity','corrupt'):
+                                raise
+                            issues[path]='manual'
+                        except OSError:
+                            issues[path]='manual'
+        if len(incoming)>MAX_ITEMS:
+            raise SourceIssue('capacity')
+        size=sum(row['bytes'] for row in rows.values())
         for index,(path,spec) in enumerate(incoming.items(),1):
             if stop():
                 raise SourceIssue('cancelled')
@@ -183,7 +219,13 @@ def page_id(row,i):
     return key('img',row['seed'],i)
 
 
-def edition(rows,path,copies):
+def frames_for(row):
+    # Text blobs (slot 0) are never exposed as media.
+    start=1 if row['spec']['kind'] in ('md','html') else 0
+    return ((page_id(row,i),row['copies'][i]) for i in range(start,len(row['copies'])))
+
+
+def edition(rows,path,copies,pictures=None):
     r=rows[path]
     kind=r['spec']['kind']
     book=dict(id=r['id'],kind=kind,title=r['title'],label=LABELS[kind],
@@ -193,11 +235,29 @@ def edition(rows,path,copies):
         text=json.loads(copies.load(r['copies'][0]))
         book['blocks']=text['blocks']
         book['summary']=next((b['text'][:108] for b in book['blocks'] if b['type']=='p'),'')
-        for ref,place in text['images']:
-            image=rows.get(ref)
-            if image and image['spec']['kind']=='gallery':
+        ids=[]
+        for i,(ref,place) in enumerate(text['images']):
+            if ref.startswith((VECTOR,EMBED)):
+                slot=r.get('inline',{}).get(ref)
+                if not slot:
+                    book.setdefault('missingFigures',[]).append(place)
+                    continue
+                asset=page_id(r,slot)
+                original=ref.split(':')[-1]
+            else:
+                image=rows.get(ref)
+                if not image or image['spec']['kind']!='gallery':
+                    continue
                 linked.append(image['seed'])
-                book['media'].append(dict(url='/media/'+page_id(image,0),caption='',after=place))
+                asset=page_id(image,0)
+                original=image.get('hash','')
+            book['media'].append(dict(url='/media/'+asset,caption='',after=place))
+            if pictures is not None:
+                ids.append(identity(path,text,i,original) if hex_id(original,64) else '')
+        if pictures is not None:
+            pictures[book['id']]=ids
+        if book['media'] and kind=='html':
+            book['label']='HTML · 图文'
     else:
         for i in range(r['count']):
             m=dict(url='/media/'+page_id(r,i),caption=r['title'])
@@ -232,6 +292,7 @@ class Publication:
         self.copies=copies
         self.revision=secrets.token_hex(12)
         self.assets={}
+        self.pictures={}
         self.lookup={}
         self.books=[]
         self.search={}
@@ -251,7 +312,7 @@ class Publication:
             if not scope:
                 raise SourceIssue('unsafe')
             r=rows[path]
-            book=edition(rows,path,copies)
+            book=edition(rows,path,copies,self.pictures)
             uid=book['id']
             if uid in self.paths or not hex_id(uid,24):
                 raise SourceIssue('corrupt')
@@ -263,9 +324,8 @@ class Publication:
             self.lookup[uid]=brief
             text=' '.join(b['text'] for b in book['blocks'])
             self.search[uid]=fold(' '.join((book['title'],book['label'],brief['section'],text)))
-            if book['kind'] in ('pdf','gallery'):
-                for i,digest in enumerate(r['copies']):
-                    self.assets['/media/'+page_id(r,i)]=digest
+            for asset,digest in frames_for(r):
+                self.assets['/media/'+asset]=digest
         if len(encode(self.books))>MAX_MESSAGE-(1<<16):
             raise SourceIssue('capacity')
 

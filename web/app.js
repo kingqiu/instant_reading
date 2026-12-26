@@ -552,6 +552,7 @@ async function fetchMarks(doc){
  }catch(e){if(generation===markGeneration&&drawer.open&&!draftMark&&!sideMark)cards.textContent=e.message}
 }
 function markCard(m,i){
+ if(m.picture)return Pictures.card(m,i);
  const plain=!m.unlocated&&m.source===note?.path&&note.kind==='html'&&m.quote&&!$('body').classList.contains('plainMarks');
  const label=m.unlocated?'未定位':plain?'在纯文字中定位':!m.source?'来源缺失':locateMark(m)?'回到原段':m.source!==note.path?'查看来源':'未定位';
  const preview=!m.unlocated&&(plain||m.source&&m.source!==note?.path||locateMark(m));
@@ -579,6 +580,8 @@ function openMarks(m){
 $('marks').onclick=()=>openMarks(marks.find(x=>x.path===note.path&&x.id===candidate(note.path)?.anchor));
 cards.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return;
+ const cardIndex=b.dataset.imageCard??b.dataset.imageJump??b.dataset.imageView;
+ if(cardIndex!==undefined)return Pictures.cardsClick(b,sideMark||marks[cardIndex]);
  const i=b.dataset.jumpmark;
  if(i!==undefined){
   const m=marks[i],node=locateMark(m);
@@ -592,7 +595,7 @@ cards.addEventListener('click',e=>{
 function compose(m){
  draftMark=m;
  $('markHeading').textContent='补充想法';
- cards.innerHTML='<h3>'+esc(m.title)+'</h3><small>'+esc(m.source)+'</small><small>摘录</small><blockquote>'+esc(m.quote||'整篇想法')+'</blockquote>'+
+ cards.innerHTML='<h3>'+esc(m.title)+'</h3><small>'+esc(m.source)+'</small>'+(m.picture?Pictures.thumb(m):'<small>摘录</small><blockquote>'+esc(m.quote||'整篇想法')+'</blockquote>')+
  '<small>我的想法</small><p>'+esc(m.idea||'这条高亮还没有想法')+'</p><label for="addition">本次补充</label><textarea id="addition" maxlength="8000" placeholder="写下新的判断，保留先前记录"></textarea>'+
  '<section hidden id="difference"></section><p role="status" id="markFeedback"></p><small>仅追加到 '+esc(m.path)+' · 保存前备份</small>'+
  '<div class="markTools"><button id="markCancel">返回</button><button id="markCopy">复制草稿</button><button class="btn primary" id="markPreview">预览新增</button><button hidden class="btn primary" id="markSave">确认保存</button></div>';
@@ -839,6 +842,11 @@ async function route(st){
     if(note!==doc||editing)return;
     const m=marks.find(x=>x.source===doc.path&&x.path===st.markRef.path&&x.id===st.markRef.id);
     if(!m||m.unlocated){toast('原句未定位，可返回查看摘录');return}
+    if(m.picture){
+     if(doc.kind==='html'&&htmlText){htmlText=false;await renderPage()}
+     if(!Pictures.jump(m))toast('原图未定位，请在标注中查看留存图');
+     return
+    }
     if(doc.kind==='html'){locateHtml(m.quote,m);return}
     const target=locateMark(m);
     if(target)target.scrollIntoView({block:'center'});else toast('原句未定位，可返回查看摘录');

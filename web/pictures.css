@@ -1,0 +1,25 @@
+#pictureEditor{width:min(1120px,95vw);max-width:95vw;max-height:94dvh;padding:0;border:0;border-radius:16px;background:var(--bg);color:var(--ink);overflow:auto}
+#pictureEditor::backdrop{background:#0b241ec2}
+.figureShell{display:flex;flex-direction:column;gap:14px;padding:16px 22px 20px}
+.figureShell header,.figureShell footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.figureShell header{min-height:30px}
+#figureState{font-size:13px;color:var(--acc);font-weight:600}
+#figureClose{margin-left:auto;width:36px;height:36px;border-radius:50%;background:var(--faint);font-size:24px}
+.figureImage{display:flex;background:var(--faint);border-radius:10px;overflow:auto;max-height:calc(94dvh - 165px);min-height:120px}
+#figureImage{margin:auto;max-width:100%;max-height:calc(94dvh - 165px);object-fit:contain;cursor:zoom-in}
+#pictureEditor.fullImage #figureImage{max-height:none;max-width:none;cursor:zoom-out}
+.figureShell:has(#figureThought:not([hidden])) .figureImage,.figureShell:has(#figureOld:not([hidden])) .figureImage{max-height:46dvh}
+#pictureEditor:not(.fullImage) .figureShell:has(#figureThought:not([hidden])) #figureImage,
+#pictureEditor:not(.fullImage) .figureShell:has(#figureOld:not([hidden])) #figureImage{max-height:46dvh}
+#figureOld{white-space:pre-wrap;overflow-wrap:anywhere;max-height:17dvh;overflow:auto;border-left:3px solid var(--acc);background:var(--faint);padding:10px 16px;font-size:15px}
+#figureThought{width:100%;min-height:78px;resize:vertical;line-height:1.6;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:inherit;padding:12px}
+#figureFeedback{color:var(--rust);font-size:14px}
+#figureActions:empty,#figureFeedback:empty{display:none}
+#figureActions{justify-content:flex-end}
+#figureActions .primary{background:var(--acc);color:white;padding:8px 19px}
+#figureActions .secondary{background:var(--tint);color:var(--acc);padding:8px 16px}
+#figureActions .figureLink{margin-right:auto;color:var(--acc)}
+#figureActions .figureRemove{color:var(--rust)}
+.qyPictureThumb{width:100%;max-height:172px;object-fit:contain;border-radius:8px;background:var(--faint)}
+.qyPictureCard button[data-image-card]{width:100%;margin:10px 0}
+.qyPictureCard .markTools{flex-wrap:wrap}

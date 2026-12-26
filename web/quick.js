@@ -9,7 +9,7 @@ const Quick=(()=>{
  editor.id='quickEditor';editor.setAttribute('aria-labelledby','quickHeading');
  document.body.append(bar,saved,editor);
  let selected=null,serial=0,busy=false,draft=null,expiry,undoing=false;
- const pending=()=>busy||undoing||!!(editor.open&&$('quickIdea')?.value.trim());
+ const pending=()=>Pictures.pending()||busy||undoing||!!(editor.open&&$('quickIdea')?.value.trim());
  const host=()=>pair.open?pair:document.body;
  const current=c=>panes.get(c.slot)===c&&c.root?.isConnected&&(!c.frame||c.frame.isConnected);
  function dismiss(){
@@ -115,6 +115,7 @@ const Quick=(()=>{
    }
    signal.addEventListener('abort',()=>clearTimeout(timer));
   }
+  Pictures.attach(c);
   if(slot!=='main')loadSide(c);
   else if(frame&&doc===note)return paint(c,marks).catch(()=>notify('标注暂时无法定位，请重新打开。'))
  }
@@ -173,7 +174,8 @@ const Quick=(()=>{
  }
  async function paint(c,items){
   const id=++c.generation;
-  const own=items.filter(m=>m.source===c.doc.path&&m.sourceRev===c.doc.rev);
+  const matching=items.filter(m=>m.source===c.doc.path&&m.sourceRev===c.doc.rev);
+  const own=matching.filter(m=>!m.picture);
   if(own.length)await SelectionMap.prepare(c.root,await canonical(c));
   if(!current(c)||id!==c.generation)return;
   c.items=own;
@@ -182,7 +184,8 @@ const Quick=(()=>{
    dismiss();
    if(c.slot==='main')openMarks(m);
    else existing(m,c)
-  })
+  });
+  await Pictures.paint(c,matching,id)
  }
  async function paintMain(doc,items){
   const c=panes.get('main');
@@ -358,5 +361,5 @@ const Quick=(()=>{
  },true);
  window.addEventListener('resize',dismiss);
  document.addEventListener('scroll',()=>{if(!bar.hidden&&!movingHeader)dismiss()},true);
- return {attach,frame,refresh,paintMain,detachMain:()=>detach('main'),detachPair,pending,reposition}
+ return {attach,frame,refresh,paintMain,notify,detachMain:()=>detach('main'),detachPair,pending,reposition}
 })();

@@ -5,14 +5,73 @@
 function createInk() {
   const content=$('content'), sheet=$('inkSheet'), panel=$('inkPanel'), button=$('underline');
   let epoch='', active=null, queue=[], flight=null, retry, undo, undoTimer, pressed, deferred;
-  let dialogVersion=0;
+  let dialogVersion=0, writing=null;
+  const zoom=pictureGestures(content,tapImage);
   const id=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
   const scope=()=>({id:book.id,version:book.version,epoch,continuity});
   const here=q=>active && q.epoch===epoch && q.continuity===continuity && same(q,book);
   const target=row=>({mark:row.mark,seal:row.seal});
-  const quote=row=>active.text.slice(row.start,row.end);
+  const quote=row=>row.picture?'图片标注':active.text.slice(row.start,row.end);
+  const frames=()=>content.querySelectorAll('article figure[data-figure]');
+  const tokenFor=frame=>active?.pictures[Number(frame.dataset.figure)];
+  const readyImage=img=>img?.complete&&img.naturalWidth>0;
+  function sample(row){
+    if(!row.picture)return el('blockquote','',quote(row));
+    const frame=Array.from(frames()).find(f=>tokenFor(f)===row.picture);
+    const source=frame?.querySelector('img');
+    if(!readyImage(source))return el('p','inkWarning','配图尚未就绪');
+    const thumb=el('img','inkThumb');
+    thumb.src=source.currentSrc||source.src;
+    thumb.alt='标记的配图';
+    return thumb;
+  }
+  function tapImage(img,show){
+    if(!epoch||!active||sheet.open||!book)return show(img);
+    const picture=tokenFor(img.closest('figure'));
+    if(!picture){
+      if(!offline?.local)refresh();
+      return show(img);
+    }
+    if(active.saving.has(picture))return;
+    const row=allRows().find(m=>m.picture===picture);
+    if(row)return detail(row);
+    create({picture});
+  }
+  function paintFrames(rows){
+    const images=new Map(rows.filter(m=>m.picture).map(m=>[m.picture,m]));
+    for(const frame of frames()){
+      const img=frame.querySelector('img');
+      const token=tokenFor(frame);
+      const mark=token&&readyImage(img)&&images.get(token);
+      if(mark)frame.dataset.flag=mark.hasIdea?'有想法':'已标记';
+      else delete frame.dataset.flag;
+      frame.classList.toggle('waiting',!!mark?.pending);
+      if(!img)continue;
+      img.setAttribute('role','button');
+      img.tabIndex=0;
+      img.draggable=false;
+      img.setAttribute('aria-label',!token?'放大配图':mark?'查看图片标注，长按放大':'标记图片，长按放大');
+    }
+  }
+  content.addEventListener('load',e=>{
+    if(e.target.matches?.('figure[data-figure] img'))paintFrames(active?allRows():[]);
+  },true);
+  function offerWriting(){
+    if(!writing||!here(writing)||sheet.open||suspended||document.hidden||offline?.local)return;
+    const row=active.lines.find(m=>m.picture===writing.picture&&m.seal);
+    if(!row)return;
+    writing=null;
+    detail(row,true);
+  }
+  $('imageThought').onclick=()=>{
+    if(!undo?.picture||!here(undo)||offline?.local)return;
+    writing=undo;
+    offerWriting();
+    if(writing)toast('等书架收到标记后即可写想法');
+  };
 
   function dismiss() {
+    writing=null;
     dialogVersion++;
     sheet.close();
     panel.replaceChildren();
@@ -60,11 +119,12 @@ function createInk() {
     present('选择一处划线');
     for(const row of rows)panel.append(action(quote(row),'inkChoice',()=>detail(row)));
   }
-  async function detail(row) {
+  async function detail(row,write=false) {
+    writing=null;
     if(row.saved){
-      present('本机划线');
-      panel.append(el('blockquote','',quote(row)));
-      if(!row.sent)panel.append(action('撤销本机划线','inkRemove',async()=>{
+      present(row.picture?'本机图片标记':'本机划线');
+      panel.append(sample(row));
+      if(!row.sent)panel.append(action(row.picture?'撤销本机标记':'撤销本机划线','inkRemove',async()=>{
         dismiss();await offline.unsend(book,row.mark);failed(row.mark);
       }));
       else panel.append(el('p','inkWarning','等待主机确认后才能取消。'));
@@ -72,8 +132,8 @@ function createInk() {
     }
     if(row.pending){flash();return}
     if(offline?.local){
-      present('划线');
-      panel.append(el('blockquote','',quote(row)),el('p','inkWarning','连接书架后可以查看、补写想法或取消旧线。'));
+      present(row.picture?'图片标注':'划线');
+      panel.append(sample(row),el('p','inkWarning',row.picture?'连接书架后可以查看、补写想法或取消标记。':'连接书架后可以查看、补写想法或取消旧线。'));
       return;
     }
     if(!row.seal){
@@ -81,12 +141,12 @@ function createInk() {
       await refresh();
       if(active!==parent)return;
       const server=active.lines.find(m=>m.mark===row.mark);
-      if(server?.seal)return detail(server);
-      toast('正在核对划线，请稍后点线。');
+      if(server?.seal)return detail(server,write);
+      toast(row.picture?'正在核对标注，请稍后点图。':'正在核对划线，请稍后点线。');
       return;
     }
-    const ticket=present('划线');
-    const q=el('blockquote','',quote(row));
+    const ticket=present(row.picture?'图片标注':'划线');
+    const q=sample(row);
     panel.append(q);
     if(row.hasIdea){
       const value=el('div','inkIdea','正在读取想法…');
@@ -94,16 +154,16 @@ function createInk() {
       const result=await post('ink',{...scope(),op:'idea',...target(row)});
       if(!result||ticket!==dialogVersion||!sheet.open)return;
       if(result.error){
-        value.textContent=result.error==='retry'?'暂时无法读取，请稍后点线。':'这条记录已变化，请重新点线。';
+        value.textContent=result.error==='retry'?'暂时无法读取，请稍后再试。':'这条记录已变化，请重新打开。';
         refresh();
         return;
       }
       value.textContent=result.idea;
     }
     const actions=el('div','inkActions');
-    if(!row.hasIdea&&row.remove)actions.append(action('取消划线','inkRemove',()=>{
-      present('取消这条划线？');
-      const line=el('p','inkWarning','将同时从手机、电脑轻阅和知见录取消。');
+    if(!row.hasIdea&&row.remove)actions.append(action(row.picture?'取消标记':'取消划线','inkRemove',()=>{
+      present(row.picture?'取消这张图片的标记？':'取消这条划线？');
+      const line=el('p','inkWarning','将同时从手机、电脑轻阅和知见录取消。'+(row.picture?'原图和留存副本都会保留。':''));
       const controls=el('div','inkActions');
       controls.append(action('保留','',dismiss),action('确认取消','inkDanger',()=>{
         dismiss();enqueue({op:'remove',...target(row)});
@@ -139,6 +199,7 @@ function createInk() {
       field.focus();
     }));
     panel.append(actions);
+    if(write)actions.lastElementChild.click();
   }
 
   function selection() {
@@ -185,26 +246,32 @@ function createInk() {
     }
     const existing=allRows().filter(m=>m.start===pos.start&&m.end===pos.end);
     if(existing.length){choose(existing);return}
-    const event=id();
-    undo={...scope(),creation:event,until:Date.now()+10000};
+    create(pos);
+  };
+  function create(pos){
+    writing=null;
+    const event=id(),op=pos.picture?'picture':'create',parent=active;
+    undo={...scope(),creation:event,until:Date.now()+10000,picture:pos.picture};
     clearTimeout(undoTimer);
     undoTimer=setTimeout(()=>{undo=null;flash()},10000);
     if(offline?.active&&book.offline){
+      if(pos.picture)parent.saving.add(pos.picture);
+      $('imageThought').hidden=$('undoInk').hidden=true;
       $('inkFlash').hidden=false;
       $('inkState').textContent='正在存到本机';
       const selected=book, grant=epoch;
       offline.addLine(book,{...pos,event}).then(result=>{
         if(result==='online'&&active&&book===selected&&grant===epoch&&!offline.local)
-          enqueue({op:'create',...pos,event});
-      });
-    }else enqueue({op:'create',...pos,event});
-  };
+          enqueue({op,...pos,event});
+      }).finally(()=>{parent.saving.delete(pos.picture)});
+    }else enqueue({op,...pos,event});
+  }
   function allRows() {
     const rows=new Map(active.lines.map(m=>[m.mark,m]));
     for(const q of offline?.pending(book)||[])if(!rows.has(q.mark))rows.set(q.mark,q);
     for(const q of queue.filter(here)){
       if(q.op==='remove'||q.op==='undo')rows.delete(q.mark||q.creation);
-      else if(q.op==='create')rows.set(q.event,{...q,mark:q.event,pending:true});
+      else if(q.op==='create'||q.op==='picture')rows.set(q.event,{...q,mark:q.event,pending:true});
       else if(rows.has(q.mark))rows.set(q.mark,{...rows.get(q.mark),pending:true,hasIdea:true});
     }
     return [...rows.values()];
@@ -217,8 +284,10 @@ function createInk() {
     if(!force && (selection()||pressed)){deferred=true;return}
     deferred=false;
     const rows=allRows();
+    paintFrames(rows);
     const slices=new Map();
     for(const mark of rows){
+      if(mark.picture)continue;
       let lo=0,hi=active.base.length;
       while(lo+1<hi){
         const mid=(lo+hi)>>1;
@@ -264,18 +333,21 @@ function createInk() {
   function flash() {
     const offer=!!(undo&&here(undo)&&Date.now()<undo.until);
     $('undoInk').hidden=!offer;
+    $('imageThought').hidden=!offer||!undo.picture||!!offline?.local;
     const pending=active&&offline?.pending(book)||[];
     const unsent=pending.some(q=>q.mark===undo?.creation);
     if(unsent&&pending.find(q=>q.mark===undo?.creation)?.sent)$('undoInk').hidden=true;
     $('inkFlash').hidden=(!offer&&!queue.length&&!pending.length)||!epoch;
-    $('inkState').textContent=queue.length?'待保存，请勿关闭页面':pending.length?'已存本机，待送达':offer?'已划线':'';
+    $('inkState').textContent=queue.length?'待保存，请勿关闭页面':pending.length?'已存本机，待送达':offer?(undo.picture?'已标记图片':'已划线'):'';
   }
   $('undoInk').onclick=async()=>{
     if(!undo||!here(undo))return;
-    const creation=undo.creation;
+    const creation=undo.creation, origin=active;
+    writing=null;
     undo=null;
     if(offline?.active&&await offline.unsend(book,creation)){flash();return}
-    if(offline?.local){toast('已送达的线请连回书架后取消');flash();return}
+    if(active!==origin||!active)return;
+    if(offline?.local){toast('已送达的标注请连回书架后取消');flash();return}
     // Deliver the cancellation even if the original response is missing.
     queue=queue.filter(q=>q.event!==creation);
     if(flight?.event===creation)flight=null;
@@ -292,11 +364,15 @@ function createInk() {
 
   function update(result,fromList=false) {
     // The prior edition may change independently of this page revision.
-    if(fromList && (active.prior||result.markedEdition) && !same(active.prior,result.markedEdition)){
+    if(fromList && (active.prior||result.markedEdition) &&
+       (!same(active.prior,result.markedEdition)||active.priorPicture!==!!result.priorPicture)){
+      active.priorPicture=!!result.priorPicture;
       active.prior=result.markedEdition;
       showAlternate();
     }
-    if(result.rev!==active.rev){
+    const slots=result.pictures?.length===book.media.length?result.pictures:[];
+    if(result.rev!==active.rev||slots.join()!==active.pictures.join()){
+      active.pictures=slots;
       active.rev=result.rev;
       active.lines=result.lines;
       offline?.lines(book,result);
@@ -304,6 +380,7 @@ function createInk() {
       paint();
       flash();
     }
+    offerWriting();
     if(result.notice&&result.notice!==active.notice){
       active.notice=result.notice;
       toast('电脑记录已变化，已保留原记录。请核对后再操作。');
@@ -329,6 +406,7 @@ function createInk() {
     const current=here(q);
     if(result.error){
       if(undo?.creation===q.event)undo=null;
+      if(writing?.creation===q.event)writing=null;
       const errors={elapsed:'撤销时间已过。点线可确认取消。',changed:'记录已变化，未修改原记录。',
         'ink-denied':'划线权限已关闭，未保存。',missing:'这份资料已变化，未保存。',
         full:'保存空间不足，请在电脑上核对。',thought:'想法包含受保护内容或格式，未保存。',
@@ -345,11 +423,11 @@ function createInk() {
     }else if(current){
       active.seq++;
       update(result);
-      if(q.op==='create'&&result.duplicate){
+      if((q.op==='create'||q.op==='picture')&&result.duplicate){
         undo=null;
         paint();
         const row=result.lines.find(m=>m.mark===result.mark);
-        if(row)detail(row);
+        if(row&&!sheet.open)detail(row);
       }else if(q.op==='append')toast('想法已保存');
       else if(q.op==='remove')toast('已提交取消，将核对电脑上的记录。');
       else if(q.op==='undo')toast('已撤销');
@@ -381,7 +459,9 @@ function createInk() {
     if(clear&&active){
       for(const i of active.marked)active.nodes[i].textContent=book.blocks[i].text;
     }
+    zoom.hide();
     active=null;
+    paintFrames([]);
     if(clear)showAlternate();
     deferred=false;
     pressed=null;
@@ -418,7 +498,7 @@ function createInk() {
     if(!epoch||!book||!findBook(book)||!['md','html'].includes(book.kind))return;
     let n=0;
     const base=book.blocks.map(b=>{const at=n;n+=b.text.length+1;return at});
-    active={base,nodes:content.querySelectorAll('article [data-index]'),
+    active={base,pictures:[],saving:new Set(),nodes:content.querySelectorAll('article [data-index]'),
       text:book.blocks.map(b=>b.text).join('\n'),marked:new Set(),lines:[],seq:0};
     if(initial&&!queue.some(here)){
       update(initial,true);
@@ -428,6 +508,7 @@ function createInk() {
   }
   function failed(event) {
     if(undo?.creation===event)undo=null;
+    if(writing?.creation===event)writing=null;
     paint();flash();
   }
   function received(event,result) {
@@ -443,5 +524,143 @@ function createInk() {
     }
   }
   function repaint(){paint();flash()}
-  return {open,close,seal,authorize,ready,refresh,received,repaint,failed,get markedEdition(){return active?.prior},get epoch(){return epoch},get waiting(){return queue.length>0}};
+  return {open,close,seal,authorize,ready,refresh,received,repaint,failed,get markedEdition(){return active?.prior},get priorPicture(){return active?.priorPicture},get epoch(){return epoch},get waiting(){return queue.length>0}};
+}
+
+// This controller owns only the gestures on inline article images. An
+// interrupted tap never becomes a mark, including a post-long-press click.
+function pictureGestures(content,activate) {
+  const zoom=$('figureZoom'), surface=$('zoomSurface'), image=$('zoomImage');
+  const selector='article figure[data-figure] img';
+  let touch=null,pressTimer,scale=1,x=0,y=0,baseline,ignoreUntil=0,held=null;
+  const fingers=new Map();
+  const loaded=n=>n?.isConnected&&n.complete&&n.naturalWidth>0;
+  const cancel=()=>{clearTimeout(pressTimer);touch=null};
+  const bounded=(n,max)=>Math.max(-max,Math.min(max,n));
+  function position(){
+    scale=Math.max(1,Math.min(scale,8));
+    const w=surface.clientWidth,h=surface.clientHeight;
+    const unit=Math.min(w/image.naturalWidth,h/image.naturalHeight);
+    if(!Number.isFinite(unit))return;
+    x=bounded(x,Math.max(0,(unit*image.naturalWidth*scale-w)/2));
+    y=bounded(y,Math.max(0,(unit*image.naturalHeight*scale-h)/2));
+    image.style.transform='translate('+x+'px,'+y+'px) scale('+scale+')';
+  }
+  function resize(mult,at){
+    const box=surface.getBoundingClientRect();
+    const ratio=Math.min(8,Math.max(1,scale*mult))/scale;
+    const px=at.clientX-box.left-box.width/2,py=at.clientY-box.top-box.height/2;
+    x=px+(x-px)*ratio;y=py+(y-py)*ratio;scale*=ratio;position();
+  }
+  function hide(){
+    cancel();
+    if(!zoom.open)return;
+    canScrollUntil=0;
+    fingers.clear();zoom.close();image.removeAttribute('src');image.style.removeProperty('transform');
+  }
+  function show(n){
+    cancel();
+    if(!loaded(n)||suspended||document.hidden||zoom.open||!content.contains(n))return;
+    canScrollUntil=0;
+    fingers.clear();x=y=0;scale=1;
+    image.onload=position;
+    image.src=n.currentSrc||n.src;
+    zoom.showModal();position();
+    ignoreUntil=performance.now()+800;
+  }
+  function start(e){
+    ignoreUntil=0;
+    if(touch&&e.pointerId!==touch.id){cancel();return}
+    const n=e.target.closest?.(selector);
+    if(!loaded(n)||!e.isPrimary||e.button!==0||suspended||!content.contains(n)||zoom.open)return;
+    cancel();
+    if(!window.getSelection()?.isCollapsed)return;
+    const current=touch={n,id:e.pointerId,x:e.clientX,y:e.clientY,scroll:content.scrollTop,
+      stamp:performance.now(),book};
+    pressTimer=setTimeout(()=>{
+      if(touch===current&&current.book===book&&Math.abs(content.scrollTop-current.scroll)<4){
+        held=current.id;
+        show(n);
+      }
+    },480);
+  }
+  const moved=e=>!touch||touch.id!==e.pointerId||touch.book!==book||
+    Math.hypot(e.clientX-touch.x,e.clientY-touch.y)>9||Math.abs(touch.scroll-content.scrollTop)>4;
+  document.addEventListener('pointerdown',start,{capture:true,passive:true});
+  document.addEventListener('pointermove',e=>{if(touch&&moved(e))cancel()},{capture:true,passive:true});
+  document.addEventListener('pointercancel',()=>{held=null;cancel()},true);
+  document.addEventListener('touchstart',e=>{if(e.touches.length>1)cancel()},{capture:true,passive:true});
+  content.addEventListener('scroll',()=>{if(touch&&Math.abs(touch.scroll-content.scrollTop)>4)cancel()},{passive:true});
+  // After pointerup a browser can retarget the companion click to the new
+  // modal, even to a destructive action now underneath the finger. Consume
+  // exactly that click and let the next physical pointerdown start afresh.
+  document.addEventListener('click',e=>{
+    if(performance.now()>=ignoreUntil||(!e.detail&&!e.pointerType))return;
+    ignoreUntil=0;
+    e.preventDefault();e.stopImmediatePropagation();
+  },true);
+  document.addEventListener('pointerup',e=>{
+    if(held===e.pointerId){held=null;ignoreUntil=performance.now()+800;return}
+    if(!touch)return;
+    const {n,stamp}=touch;
+    const ok=!moved(e)&&e.target===n&&loaded(n)&&!suspended&&!document.hidden;
+    cancel();
+    if(!ok)return;
+    ignoreUntil=performance.now()+800;
+    if(performance.now()-stamp>=480)show(n);
+    else activate(n,show);
+  },true);
+  for(const type of ['contextmenu','dragstart'])content.addEventListener(type,e=>{
+    if(e.target.closest?.(selector)){e.preventDefault();if(type==='dragstart')cancel()}
+  });
+  content.addEventListener('click',e=>{
+    const n=e.target.closest?.(selector);
+    if(!n)return;
+    e.preventDefault();e.stopPropagation();
+    // Keyboard and assistive-technology activation. Real taps were handled
+    // on pointerup. In particular, a delayed synthesized click must do nothing.
+    if(e.detail===0&&!e.pointerType&&performance.now()>=ignoreUntil&&loaded(n))activate(n,show);
+  },true);
+  content.addEventListener('keydown',e=>{
+    if(e.target.matches?.(selector)&&[' ','Enter'].includes(e.key)&&!e.repeat){
+      e.preventDefault();e.stopPropagation();if(loaded(e.target))activate(e.target,show);
+    }
+  });
+  function measure(){
+    const [left,right]=[...fingers.values()];
+    if(!left)return;
+    const a=right||left;
+    return {x:(left.x+a.x)/2,y:(left.y+a.y)/2,d:Math.max(1,Math.hypot(left.x-a.x,left.y-a.y))};
+  }
+  surface.addEventListener('pointerdown',e=>{
+    if(fingers.size>=2)return;
+    e.preventDefault();
+    surface.setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});baseline=measure();
+  });
+  surface.addEventListener('pointermove',e=>{
+    if(!fingers.has(e.pointerId))return;
+    fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    const m=measure();
+    x+=m.x-baseline.x;y+=m.y-baseline.y;
+    resize(m.d/baseline.d,{clientX:m.x,clientY:m.y});baseline=m;
+  });
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])surface.addEventListener(type,e=>{
+    fingers.delete(e.pointerId);baseline=measure();
+  });
+  surface.addEventListener('dblclick',e=>resize(scale>1?1/scale:2.5,e));
+  surface.addEventListener('wheel',e=>{e.preventDefault();resize(e.deltaY>0?.83:1.2,e)},{passive:false});
+  surface.addEventListener('contextmenu',e=>e.preventDefault());
+  window.addEventListener('resize',()=>{if(zoom.open)position()});
+  window.addEventListener('blur',cancel);
+  zoom.oncancel=e=>{e.preventDefault();hide()};
+  $('zoomClose').onclick=hide;
+  $('zoomReset').onclick=()=>{scale=1;x=y=0;position()};
+  function step(k){
+    const box=surface.getBoundingClientRect();
+    resize(k,{clientX:box.left+box.width/2,clientY:box.top+box.height/2});
+  }
+  $('zoomMore').onclick=()=>step(1.6);
+  $('zoomLess').onclick=()=>step(1/1.6);
+  return {hide};
 }

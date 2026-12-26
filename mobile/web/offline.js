@@ -14,9 +14,24 @@ function createOffline() {
   const readable = item => !!item?.ref && !item.heldForCheck && (!item.manual || full(item));
   const waiting = item => item.pending.length || item.nextPoint;
   const sameEvent = (a,b) => a && b && a.movement.page===b.movement.page && a.movement.seq===b.movement.seq;
-  const cleanLines = list => (list||[]).filter(m=>!m.pending).map(({mark,start,end,hasIdea})=>({mark,start,end,hasIdea}));
+  // Keep opaque positions and the presence dot only. No ideas, writing seals,
+  // archive IDs, picture URLs or media paths in the offline mark records.
+  const cleanLines = list => (list||[]).filter(m=>!m.pending).map(({mark,start,end,hasIdea,picture})=>
+    picture?{mark,picture,hasIdea}:{mark,start,end,hasIdea});
+  const slots = (row,data) => data?.pictures?.length===row.media.length?
+    data.pictures.map(s=>typeof s==='string'&&/^[0-9a-f]{32}$/.test(s)?s:''):[];
+  const pins = row => (row.pending||[]).map(p=>p.pin).filter(Boolean);
+  function releasePin(row,p,remove){
+    if(p?.pin && !refs(row).includes(p.pin.ref))remove.add(p.pin.ref);
+  }
+  function forgetMarks(row,remove){
+    const lines=row.pending;
+    row.lines=[];row.pending=[];row.pictures=[];
+    if(row.stage){row.stage.lines=[];row.stage.pictures=[]}
+    for(const p of lines)releasePin(row,p,remove);
+  }
   const plainText = blocks => blocks.map(b=>b.text).join('\n');
-  const bytes = item => item.size + item.media.reduce((n,m)=>n+(m.size||0),0);
+  const bytes = item => item.size+[...new Map([...item.media,...pins(item)].map(m=>[m.ref,m.size||0])).values()].reduce((a,b)=>a+b,0);
   const formatSize = n => n>=1048576?(n/1048576).toFixed(1)+' MB':Math.ceil(n/1024)+' KB';
   const errorFull = () => new DOMException('space','QuotaExceededError');
   const outdated = () => new DOMException('discard stale work','AbortError');
@@ -82,7 +97,7 @@ function createOffline() {
     return JSON.parse(decoder.decode(await unpack(h.key,SLOT,h.data)));
   }
   const mutex = fn => navigator.locks.request(lock,fn);
-  const collect = e => [e.ref,...e.media.map(m=>m.ref)].filter(Boolean);
+  const collect = e => [e.ref,...e.media.map(m=>m.ref),...pins(e).map(m=>m.ref)].filter(Boolean);
 
   async function replaceState(expected,state,info,reset=false) {
     const before=await read(SLOT);
@@ -256,7 +271,7 @@ function createOffline() {
   async function fromDisk(e) {
     const blocks=await readBlocks(e);
     const media=e.media.map(({page,after,caption,ref,hash})=>({page,after,caption,ref,hash}));
-    const item={...label(e),starred:e.starred,blocks,media,marks:[],start:e.position||0,
+    const item={...label(e),starred:e.starred,blocks,media,marks:[],missingFigures:e.missingFigures,start:e.position||0,
       offline:{body:e.body,source:e.source,images:e.media.map(m=>m.hash)}};
     const alternate=e.alternate;
     if(alternate && (!local||readable(entryFor(alternate))))item.alternate=alternate;
@@ -269,7 +284,7 @@ function createOffline() {
   }
   function cachedLines(e) {
     if(!index?.epoch||!e)return null;
-    return {rev:'local-'+token(),lines:e.lines};
+    return {rev:'local-'+token(),lines:e.lines,pictures:e.pictures||[]};
   }
   function connectMedia(item) {
     const meta=item.offline;
@@ -322,7 +337,7 @@ function createOffline() {
     const row=entryFor(item);
     // A starred link can select an older Chinese translation based on its
     // annotations. Let the host select it before reusing any blocks.
-    if(readable(row)&&(local||!args.inkEntry)){
+    if(readable(row)&&(local||!args.inkEntry&&(!textKind(row)||row.pictureFormat))){
       try{
         const answer=await fromDisk(row);
         if(isCurrent(ticket)&&same(entryFor(item),row))return answer;
@@ -393,9 +408,17 @@ function createOffline() {
     const placeholder=$('content').querySelector('[data-picture="'+pos+'"]');
     if(placeholder)placeholder.replaceWith(image(src,row.media[pos].caption||'配图'));
   }
-  function remap(pending,blocks) {
+  function remap(pending,blocks,next,unchanged) {
     const text=plainText(blocks);
     return pending.map(line=>{
+      if(line.picture){
+        // A text hash alone cannot confirm that a picture is unchanged.
+        // Keep the encrypted local frame for review, never attach it by slot.
+        const hits=next.pictures.filter(t=>t===line.picture);
+        if(line.review||hits.length!==1||line.sent&&!unchanged)return {...line,review:true};
+        return line;
+      }
+      if(unchanged)return line;
       const start=text.indexOf(line.quote);
       // A sent event is bound to its original body and may already have a
       // receipt. Never send it as a new action on a different version.
@@ -405,19 +428,19 @@ function createOffline() {
     });
   }
   function install(state,e,prior,blocks,remove) {
-    const retained=new Set(collect(e));
-    for(const ref of refs(prior))if(!retained.has(ref))remove.add(ref);
     if(prior){
       const unchanged=prior.body===e.body;
-      e.pending=unchanged?prior.pending:remap(prior.pending,blocks);
+      e.pending=remap(prior.pending,blocks,e,unchanged);
       if(unchanged){
-        e.lines=e.lines??prior.lines;
+        e.lines=e.lines??prior.lines.filter(m=>!m.picture||e.pictures.includes(m.picture));
         for(const prop of ['position','moved','lastRev','nextPoint'])
           if(prop in prior)e[prop]=prior[prop];
       }
       if(e.nextPoint&&e.nextPoint.position>=e.count)delete e.nextPoint;
       if(e.position>=e.count)e.position=0;
     }
+    const retained=new Set(collect(e));
+    for(const ref of refs(prior))if(!retained.has(ref))remove.add(ref);
     e.lines=e.lines||[];
     state.entries[e.source]=e;
   }
@@ -447,6 +470,7 @@ function createOffline() {
       });
       const next={id:b.id,source,version:b.version,kind:b.kind,title:b.title,count:b.count,
         label:b.label,summary:b.summary,starred:!!b.starred,body:b.offline.body,media,ref,
+        pictureFormat:1,pictures:index.epoch?slots(b,underlines):[],missingFigures:b.missingFigures,
         size:raw?.length||existing.size,manual,position:b.start||0,lines:index.epoch&&underlines?
           cleanLines(underlines.lines):null,pending:[],touched:userOpen?Date.now():prev?.touched||Date.now()};
       if(b.alternate)next.alternate={id:b.alternate.id,version:b.alternate.version,label:b.alternate.label};
@@ -537,19 +561,20 @@ function createOffline() {
   function pending(item) {
     const e=entryFor(item);
     if(!accepted()||!e||!index.epoch||index.epoch!==ink.epoch)return [];
-    return e.pending.filter(m=>!m.review).map(({start,end,event,sent})=>
-      ({start,end,mark:event,sent,pending:true,saved:true}));
+    return e.pending.filter(m=>!m.review).map(({start,end,event,sent,picture})=>
+      ({start,end,mark:event,sent,picture,pending:true,saved:true}));
   }
   async function lines(item,result) {
     const row=entryFor(item);
     if(!accepted()||!online||!row||!result?.lines||!ink.epoch||index.epoch!==ink.epoch)return;
     const list=cleanLines(result.lines), epoch=ink.epoch;
-    if(JSON.stringify(row.lines)===JSON.stringify(list))return;
+    const pictures=slots(row,result);
+    if(JSON.stringify(row.lines)===JSON.stringify(list)&&JSON.stringify(row.pictures||[])===JSON.stringify(pictures))return;
     try{
       await change(s=>{
         const e=entryFor(item,s);
         if(!e||s.epoch!==epoch)return false;
-        e.lines=list;
+        e.lines=list;e.pictures=pictures;
       });
     }catch(e){report(e)}
   }
@@ -557,11 +582,18 @@ function createOffline() {
     const epoch=ink.epoch, ticket=generation;
     if(!entryFor(item)&&jobs.has(sourceOf(item)))await jobs.get(sourceOf(item)).body;
     if(!isCurrent(ticket)||!epoch||!accepted())return;
-    const {start,end,event}=action, text=plainText(item.blocks), quote=text.slice(start,end);
+    const {start,end,event,picture}=action, text=picture?'':plainText(item.blocks), quote=text.slice(start,end);
     try{
       const added=await change(s=>{
         const e=entryFor(item,s);
         if(!e||s.epoch!==epoch||!readable(e))throw Error('not committed');
+        if(picture){
+          if(e.pending.some(p=>!p.review&&p.picture===picture))return false;
+          const i=e.pictures?.indexOf(picture), m=e.media[i];
+          if(!m?.ref||item.media[i]?.hash!==m.hash)throw Error('missing');
+          e.pending.push({event,picture,pin:{hash:m.hash,ref:m.ref,size:m.size}});
+          return;
+        }
         if(e.pending.some(p=>!p.review&&p.start===start&&p.end===end))return false;
         e.pending.push({event,start,end,quote,unique:text.indexOf(quote)===text.lastIndexOf(quote)});
       },{signal:true});
@@ -572,23 +604,23 @@ function createOffline() {
       if(live()&&isCurrent(ticket)&&book===item&&epoch===ink.epoch&&e?.name!=='AbortError')return 'online';
       if(book===item){
         ink.failed(event);
-        toast('划线未能存到本机，请保持页面打开，恢复连接后重试。');
+        toast(picture?'图片标记未能存到本机，请连回书架后再试。':'划线未能存到本机，请保持页面打开，恢复连接后重试。');
       }
     }
   }
   async function unsend(item,event) {
     const p=entryFor(item)?.pending.find(i=>i.event===event);
     if(!p)return false;
-    if(p.sent){toast('等待主机确认后，可点线取消');return true}
+    if(p.sent){toast(p.picture?'等待主机确认后，可点图取消':'等待主机确认后，可点线取消');return true}
     try{
-      const ok=await change(s=>{
+      const ok=await change((s,{remove})=>{
         const row=entryFor(item,s);
         const line=row?.pending.find(i=>i.event===event);
         if(!line||line.sent)return false;
-        row.pending=row.pending.filter(i=>i!==line);
+        row.pending=row.pending.filter(i=>i!==line);releasePin(row,line,remove);
       },{signal:true});
       ink.repaint();
-      toast(ok?'已撤销本机划线':'等待主机确认后，可点线取消');
+      toast(ok?(p.picture?'已撤销图片标记':'已撤销本机划线'):'等待主机确认后可取消');
     }catch(e){report(e)}
     return true;
   }
@@ -611,7 +643,8 @@ function createOffline() {
       current.sent=true;
     });
     if(!ready||!live()||!isCurrent(ticket))return;
-    const result=await post('ink',{...args,op:'create',event:p.event,start:p.start,end:p.end});
+    const operation=p.picture?{op:'picture',picture:p.picture}:{op:'create',start:p.start,end:p.end};
+    const result=await post('ink',{...args,...operation,event:p.event});
     if(!result||!isCurrent(ticket))return;
     if(!result.error)await settled(row,p,result,epoch);
     else if(['selection','already','changed'].includes(result.error)){
@@ -626,11 +659,13 @@ function createOffline() {
     }
   }
   async function settled(row,p,result,epoch) {
-    const ok=await change(s=>{
+    const ok=await change((s,{remove})=>{
       const current=entryFor(row,s);
       if(!current||s.epoch!==epoch)return false;
       current.pending=current.pending.filter(i=>i.event!==p.event);
       current.lines=cleanLines(result.lines);
+      current.pictures=slots(current,result);
+      releasePin(current,p,remove);
     },{signal:true});
     if(ok&&same(book,row))ink.received(p.event,result);
   }
@@ -638,12 +673,9 @@ function createOffline() {
     if(!accepted()||!index.epoch)return;
     ink.ready('');
     const epoch=index.epoch;
-    await change(s=>{
+    await change((s,{remove})=>{
       if(s.epoch!==epoch)return false;
-      for(const e of Object.values(s.entries)){
-        e.lines=[];e.pending=[];
-        if(e.stage)e.stage.lines=[];
-      }
+      for(const e of Object.values(s.entries))forgetMarks(e,remove);
       s.epoch='';
     },{rotate:true});
     checkAt=0;
@@ -668,13 +700,10 @@ function createOffline() {
     const rotate=index.revision!==status.revision||index.epoch!==(status.ink||'')||
       ids.some(k=>!!index.entries[k]?.heldForCheck!==revoked.includes(k));
     const plans=[];
-    await change((s,{erase})=>{
+    await change((s,{erase,remove})=>{
       if(!isCurrent(ticket))throw outdated();
       if(s.epoch!==(status.ink||'')){
-        for(const item of Object.values(s.entries)){
-          item.lines=[];item.pending=[];
-          if(item.stage)item.stage.lines=[];
-        }
+        for(const item of Object.values(s.entries))forgetMarks(item,remove);
         s.epoch=status.ink||'';
       }
       s.counter=Math.max(s.counter,status.readingRev||0);
@@ -703,7 +732,7 @@ function createOffline() {
             s.confirmed=item.lastRev;
           }
         }
-        if(!full(item))plans.push({...route,source});
+        if(!full(item)||textKind(item)&&!item.pictureFormat)plans.push({...route,source});
       }
     },{rotate});
     if(!isCurrent(ticket))return false;
@@ -774,7 +803,7 @@ function createOffline() {
     $('pairOptions').hidden=false;
     $('registerKey').hidden=$('addKey').hidden=true;
     $('lockNow').hidden=!index.passkey;
-    $('keyNote').textContent='本机可继续阅读和划线。想法和跨设备同步需要连回书架。';
+    $('keyNote').textContent='本机可继续阅读、划线和标图。想法和跨设备同步需要连回书架。';
     $('gate').hidden=$('pairedTip').hidden=$('pending').hidden=true;
     $('library').hidden=false;
     if(restoreBook)$('search').value='';
@@ -819,7 +848,7 @@ function createOffline() {
         if(h?.state!=='open'||h.fence!==fence)throw outdated();
         const count=countPending(await decode(h));
         if(!accepted()||head.fence!==fence||suspended)return false;
-        if(count&&!confirm('退出会清空本机副本和 '+count+' 条尚未送达或待核对的划线。确认退出？'))return false;
+        if(count&&!confirm('退出会清空本机副本和 '+count+' 条尚未送达或待核对的标注。确认退出？'))return false;
         invalidate();local=false;seal('checking');
         await replaceState(h,'logout',null,true);
         channel.postMessage('verify');
@@ -1015,7 +1044,9 @@ function createOffline() {
     const entries=all.filter(e=>!e.heldForCheck).sort((a,b)=>b.touched-a.touched);
     const total=all.reduce((sum,e)=>sum+bytes(e)+(e.stage?bytes(e.stage):0),0);
     const count=countPending();
-    $('localUsage').textContent=formatSize(total)+' · '+entries.filter(readable).length+' 份'+(count?' · '+count+' 条划线待送达或核对':'');
+    const images=all.reduce((n,e)=>n+e.pending.filter(p=>p.picture).length,0);
+    const labels=[count>images?(count-images)+' 条划线':'',images?images+' 条图片标记':''].filter(Boolean);
+    $('localUsage').textContent=formatSize(total)+' · '+entries.filter(readable).length+' 份'+(count?' · '+labels.join('和')+'待送达或核对':'');
     $('localInfo').textContent=paused||unavailable||(!accepted()?'开启后，打开的文章和配图将保留在这台浏览器。':
       (!shell?'正在确认离线入口，请保持连接。':'打开文章即存全文和配图，PDF 和图集可单独保存。'));
     $('localEnable').hidden=!!unavailable||accepted()||!lastStatus?.offline;
@@ -1032,13 +1063,26 @@ function createOffline() {
       button.onclick=()=>clean(e.source);
       row.append(copy,button);
       for(const line of e.pending.filter(p=>p.review)){
-        row.append(el('p','review','原句位置待核对，未自动提交。\n'+line.quote));
-        const discard=el('button','','不再保留这条待核对划线');
+        if(line.picture){
+          row.append(el('p','review','配图已变化，原标记留在本机待核对，未自动提交。'));
+          if(line.pin){
+            const preview=el('img','reviewImage'), ticket=generation, grant=index.epoch;
+            preview.alt='本机待核对的配图';
+            row.append(preview);
+            picture(line.pin).then(({src})=>{
+              if(preview.isConnected&&isCurrent(ticket)&&index?.epoch===grant&&grant)preview.src=src;
+            }).catch(()=>preview.remove());
+          }
+        }else row.append(el('p','review','原句位置待核对，未自动提交。\n'+line.quote));
+        const discard=el('button','',line.picture?'不再保留这条本机图片标记':'不再保留这条待核对划线');
         discard.onclick=async()=>{
           if(!confirm('仅移除这条本机待核对记录？'))return;
-          await change(s=>{
+          await change((s,{remove})=>{
             const row=s.entries[e.source];
-            if(row)row.pending=row.pending.filter(p=>!p.review||p.event!==line.event);
+            if(row){
+              row.pending=row.pending.filter(p=>!p.review||p.event!==line.event);
+              releasePin(row,line,remove);
+            }
           },{signal:true});
           manage();
         };

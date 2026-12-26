@@ -1,6 +1,7 @@
 """Local-only folder selection, sealed previews, revocation and incremental refresh."""
 from collections import Counter
 import json
+from shelf_snapshot import frames_for
 import os
 from pathlib import Path
 import secrets
@@ -235,8 +236,7 @@ class Folders:
             manifest,issues=project(self.copies,record,rules,old,False,self.registry,
                                     lambda:not self.valid(job),progress)
             rows=manifest['rows']
-            assets={page_id(r,i):h for r in rows.values() if r['spec']['kind'] in ('gallery','pdf')
-                    for i,h in enumerate(r['copies'])}
+            assets={asset:h for r in rows.values() for asset,h in frames_for(r)}
             previous=old.get('rows',{})
             result=dict(phase='review',items=admin_rows(manifest,issues,previous),
                         issues=[dict(path=p,reason=v) for p,v in issues.items()],

@@ -129,12 +129,22 @@
     <div id="inkFlash" hidden>
       <span role="status" id="inkState"></span>
       <button id="undoInk" hidden>撤销</button>
+      <button id="imageThought" hidden>写想法</button>
     </div>
   </main>
+  <dialog id="figureZoom" aria-label="放大查看配图">
+    <div id="zoomSurface"><img id="zoomImage" draggable="false" alt="文章配图"></div>
+    <div class="zoomActions">
+      <button id="zoomLess" aria-label="缩小">−</button>
+      <button id="zoomReset">适应屏幕</button>
+      <button id="zoomMore" aria-label="放大">＋</button>
+      <button id="zoomClose">关闭</button>
+    </div>
+  </dialog>
   <dialog id="inkSheet" aria-labelledby="inkTitle">
     <div class="inkHeader">
       <h2 id="inkTitle"></h2>
-      <button id="inkClose" aria-label="关闭划线详情">×</button>
+      <button id="inkClose" aria-label="关闭标注详情">×</button>
     </div>
     <div id="inkPanel"></div>
   </dialog>
@@ -142,7 +152,7 @@
     <header><h2 id="localTitle">离线阅读</h2><button id="localDone" autofocus>完成</button></header>
     <strong id="localUsage"></strong>
     <p id="localInfo"></p>
-    <p>解锁手机即可阅读本机副本。断网期间无法收到撤回通知。浏览器清除网站数据时，副本和未送达的划线也会丢失。</p>
+    <p>解锁手机即可阅读本机副本。断网期间无法收到撤回通知。浏览器清除网站数据时，副本和未送达的标注也会丢失。</p>
     <button id="localEnable" class="primary" hidden>在此浏览器开启离线阅读</button>
     <div id="localList"></div>
     <button id="localClear" hidden>清理自动保存的副本</button>

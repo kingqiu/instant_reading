@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 import re
 from urllib.parse import unquote
 
+from ink_picture import Vector, VECTOR, EMBED, embedded, digest
 from vault_source import SourceIssue, TYPES, parts
 
 OMIT = {'script','style','head','svg','math','form','iframe','template','noscript','object',
@@ -50,13 +51,18 @@ def reference(path, value):
 
 
 class Plain(HTMLParser):
-    def __init__(self,path):
+    def __init__(self,path,inline=None,resolve=None,coords=None):
         super().__init__(convert_charrefs=True)
         self.path = path
         self.blocks, self.images, self.fragment, self.muted = [], [], [], []
         self.heading = False
         self.title = ''
         self.code_depth = 0
+        self.vector = None
+        self.coords = coords
+        self.inline = inline
+        self.resolve = resolve
+        self.inline_size = 0
 
     def flush(self):
         text = clean(''.join(self.fragment))
@@ -67,17 +73,42 @@ class Plain(HTMLParser):
             self.blocks.append(dict(type='h2' if self.heading else 'p',text=text))
         self.heading = False
 
+    def add_static(self,kind,raw):
+        if not raw or len(self.images)>=128 or self.inline_size+len(raw)>12<<20:
+            return
+        ref=kind+digest(raw)
+        self.inline_size+=len(raw)
+        if self.inline is not None:
+            self.inline[ref]=raw
+        self.images.append((ref,len(self.blocks)))
+        if self.coords is not None:
+            self.coords.append(self.vector.coord if kind==VECTOR else self.getpos())
+
     def picture(self, name):
-        ref = reference(self.path,name)
+        if name.lower().startswith('data:'):
+            self.add_static(EMBED,embedded(name))
+            return
+        ref = self.resolve(name) if self.resolve else reference(self.path,name)
         if ref and len(self.images)<128:
             self.images.append((ref,len(self.blocks)))
+            if self.coords is not None:
+                self.coords.append(self.getpos())
 
     def handle_starttag(self, tag, attrs):
+        if self.vector:
+            if tag=='svg':self.vector.depth+=1
+            self.vector.add(tag,attrs)
+            return
         attr = dict(attrs)
         style = ''.join((attr.get('style') or '').split())
         if self.muted:
             if tag == self.muted[-1]:
                 self.muted.append(tag)
+            return
+        if (tag=='svg' and not self.code_depth and 'hidden' not in attr and
+                (attr.get('aria-hidden') or '').lower()!='true' and not HIDDEN.search(style)):
+            self.vector=Vector(attrs)
+            self.vector.coord=self.getpos()
             return
         if (tag in OMIT or 'hidden' in attr or (attr.get('aria-hidden') or '').lower()=='true'
                 or HIDDEN.search(style)):
@@ -92,9 +123,19 @@ class Plain(HTMLParser):
         if tag in ('pre','code'):
             self.code_depth+=1
         if tag=='img' and not self.code_depth:
-            self.picture(attr.get('src') or '')
+            self.picture(attr.get('src') or attr.get('data-src') or '')
 
     def handle_endtag(self, tag):
+        if self.vector:
+            self.vector.end(tag)
+            if tag=='svg':
+                self.vector.depth-=1
+                if not self.vector.depth:
+                    raw=self.vector.finish()
+                    if raw and not SECRETS.search(raw.decode()):
+                        self.add_static(VECTOR,raw)
+                    self.vector=None
+            return
         if self.muted:
             if tag == self.muted[-1]:
                 self.muted.pop()
@@ -105,23 +146,25 @@ class Plain(HTMLParser):
                 self.flush()
 
     def handle_data(self, text):
-        if not self.muted:
+        if self.vector:
+            self.vector.text(text)
+        elif not self.muted:
             self.fragment.append(text)
 
 
-def markdown_body(text):
+def markdown_body(text,desktop=False):
     if text.lstrip().startswith('---'):
         lines = text.lstrip().split('\n')
         if lines[0].strip() == '---':
             end = next((i for i,line in enumerate(lines[1:],1) if line.strip() in ('---','...')),None)
-            if end is None or PRIVATE.search('\n'.join(lines[1:end])):
+            if end is None or not desktop and PRIVATE.search('\n'.join(lines[1:end])):
                 raise SourceIssue('private')
             text = '\n'.join(lines[end+1:])
     return text
 
 
-def markdown(reader,text):
-    text=markdown_body(text)
+def markdown(reader,text,desktop=False):
+    text=markdown_body(text,desktop)
     text = re.sub(r'(?s)%%.*?(?:%%|\Z)','',text)
     # Only the inert parser may authorize an image. Converting visible embeds
     # to tokens first lets it reject those inside muted HTML on the same line.
@@ -174,21 +217,21 @@ def markdown(reader,text):
         reader.flush()
 
 
-def extract(path, kind, raw):
+def extract(path, kind, raw, *, inline=None, resolve=None, desktop=False, coords=None):
     try:
         text=raw.decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
     except UnicodeError:
         raise SourceIssue('format') from None
     if '\0' in text:
         raise SourceIssue('format')
-    if SECRETS.search(text) or NOTE.search(text) or (kind=='html' and DENIED_HTML.search(text)):
+    if NOTE.search(text) or not desktop and (SECRETS.search(text) or (kind=='html' and DENIED_HTML.search(text))):
         raise SourceIssue('private')
-    reader=Plain(path)
+    reader=Plain(path,inline,resolve,coords)
     try:
         if kind=='html':
             reader.feed(text)
         else:
-            markdown(reader,text)
+            markdown(reader,text,desktop)
         reader.close()
         reader.flush()
     except (AssertionError, RecursionError, OverflowError):

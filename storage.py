@@ -1,4 +1,4 @@
-"""Local vault I/O. New files are limited to Reading Capture records and their index."""
+"""Local vault I/O. Reading records, their index and immutable marked images."""
 from __future__ import annotations
 
 import codecs
@@ -31,6 +31,15 @@ _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _SKIP = {'snapshots', 'node_modules', '__pycache__'}
 _INTERNAL = {'library-state', 'diagnostics', 'creation-projects', 'audio'}
 _CONFLICT = '文件已在别处修改、移动或删除。请先保留你的草稿，再重新读取。'
+PICTURE_ROOT = 'Learning/reading-notes/attachments/qingyue'
+
+
+def picture_path(sha):
+    if not isinstance(sha,str) or not re.fullmatch('[0-9a-f]{64}',sha):
+        raise StoreError(403, '配图标识无效。')
+    return PICTURE_ROOT+'/'+sha+'.jpg'
+
+
 _CAPTURE_INDEX = 'Learning/reading-notes/.reading-index.json'
 _CAPTURE_NOTE = re.compile(r'Learning/reading-notes/[0-9]{4}/(?:0[1-9]|1[0-2])/[^/]+\.md')
 
@@ -85,6 +94,9 @@ def allowed(path: str) -> bool:
     if parts[0] == 'reading capture' and len(parts) > 1 and parts[1] in _INTERNAL:
         return False
     if parts[:3] == ['learning', 'web', '_skills']:
+        return False
+    # Not a standalone library item, or a candidate for basename resolution.
+    if parts[:4] == PICTURE_ROOT.lower().split('/'):
         return False
     if parts[:3] == ['learning', 'reading-notes', 'topic-miner']:
         return len(parts) == 3 or parts[3] == 'reports'
@@ -343,6 +355,42 @@ class Storage:
         _check(path, {'.md'})
         with self._parent(path) as (fd, name), _open(fd, name) as stream:
             return _note(path, _limited(stream, min(limit, NOTE_LIMIT)))
+
+    def picture(self, sha):
+        with self._parent(picture_path(sha)) as (fd,name), _open(fd,name) as stream:
+            raw = _limited(stream, 6 << 20)
+        if hashlib.sha256(raw).hexdigest() != sha:
+            raise StoreError(409, '配图副本校验未通过。')
+        return raw
+
+    def save_picture(self, jpeg):
+        """Only server-rendered static frames. A matching name never overwrites an existing file."""
+        if not (0 < len(jpeg) <= 6 << 20 and jpeg.startswith(b'\xff\xd8\xff') and jpeg.endswith(b'\xff\xd9')):
+            raise StoreError(409, '没有可保存的静态配图。')
+        sha = hashlib.sha256(jpeg).hexdigest()
+        with self._lock, self._parent(picture_path(sha),True,create=True) as (fd,name):
+            try:
+                with _open(fd,name):
+                    pass
+            except FileNotFoundError:
+                tmp = '.picture-'+secrets.token_hex(16)
+                out = os.open(tmp, os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW, 0o600, dir_fd=fd)
+                try:
+                    with os.fdopen(out,'wb') as stream:
+                        stream.write(jpeg)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    try:
+                        _publish_new(fd,tmp,name)
+                    except FileExistsError:
+                        pass
+                finally:
+                    try:
+                        os.unlink(tmp,dir_fd=fd)
+                    except FileNotFoundError:
+                        pass
+            self.picture(sha)
+        return sha
 
     def capture_read_index(self):
         """The only hidden file readable by the capture service, never via read()."""

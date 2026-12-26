@@ -253,3 +253,30 @@ footer { border-top:1px solid var(--line); padding-bottom:max(7px,env(safe-area-
   .tools #otherEdition, .tools #localStatus { padding-inline:5px; font-size:12px }
   .tools #localStatus { max-width:7em }
 }
+
+/* Article photographs and static diagrams. The badge lives in the margin. */
+figure[data-figure] { width:fit-content; max-width:100%; position:relative; margin:31px auto 23px }
+figure[data-figure] img { cursor:pointer; touch-action:pan-y pinch-zoom; -webkit-touch-callout:none; -webkit-user-drag:none; -webkit-user-select:none; user-select:none }
+figure[data-figure][data-flag] img { outline:1.5px solid #238568; outline-offset:3px }
+figure[data-figure][data-flag].waiting img { outline-style:dashed }
+figure[data-figure][data-flag]::after {
+  content:attr(data-flag); position:absolute; bottom:calc(100% + 5px); right:-3px; border-radius:6px 6px 0 0;
+  white-space:nowrap; background:#dfefe9; color:var(--acc); padding:1px 8px;
+  font:600 12px/18px -apple-system,"PingFang SC",sans-serif; pointer-events:none
+}
+.mediaMissing { font:14px/1.55 -apple-system,"PingFang SC",sans-serif; color:var(--muted); text-align:center }
+#imageThought { color:#b6efd5; font-weight:600; padding:0 4px }
+#imageThought:hover { color:white; background:transparent }
+.inkThumb, .reviewImage { display:block; object-fit:contain; width:100%; max-height:27dvh; margin:0 auto 16px; border-radius:7px }
+#figureZoom {
+  width:100vw; max-width:none; height:100vh; height:100dvh; max-height:none; overflow:hidden;
+  padding:0; margin:0; border:none; background:#0e1715; color:#fff; overscroll-behavior:none
+}
+#figureZoom[open] { display:flex; flex-direction:column; padding-top:env(safe-area-inset-top) }
+#figureZoom::backdrop { background:#0e1715 }
+#zoomSurface { flex:1; min-height:0; overflow:hidden; width:100%; touch-action:none; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none }
+#zoomImage { width:100%; height:100%; display:block; object-fit:contain; pointer-events:none }
+.zoomActions { display:flex; align-items:center; justify-content:center; gap:6px; padding:10px 14px max(10px,env(safe-area-inset-bottom)); background:#142622 }
+.zoomActions button { color:white; min-width:44px; background:#244339; padding:8px 12px; border-radius:10px }
+#zoomMore,#zoomLess { font-size:21px; line-height:1 }
+#zoomClose { margin-left:auto; background:#e1f1ec; color:#084736 }
