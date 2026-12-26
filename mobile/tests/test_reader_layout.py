@@ -12,11 +12,24 @@ from ink_text import Text
 from offline_access import detail, available
 from shelf_snapshot import Copies, edition
 from shelf_text import extract
-from transport import encode
+from transport import assets, encode
 from vault_source import SourceIssue
 
 
 class ReadingLayout(unittest.TestCase):
+    def test_shelf_has_no_recent_card_in_preview_or_installed_reader(self):
+        for permanent in (False, True):
+            with self.subTest(permanent=permanent):
+                files=assets("reader", permanent)
+                page=files["/"][1].decode()
+                self.assertRegex(page, r'id="sectionFilter"[^>]*></select>\s*<div class="shelf-heading">')
+                self.assertIn('id="books"', page)
+                self.assertNotIn("继续阅读", page)
+                for path in ("/", "/reader.css", "/reader.js", "/offline.js"):
+                    if path in files:
+                        self.assertNotRegex(files[path][1].decode(),
+                                            r"""id="resume"|#resume|resume-head|resumeTitle|savedAt|showResume|\$\(['"]resume['"]\)""")
+
     def check_projection(self, kind, contents, codes):
         path='Demo/tide.'+kind
         raw=contents.encode()

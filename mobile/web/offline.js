@@ -541,7 +541,7 @@ function createOffline() {
         e.moved=s.last=Math.max(captured,(s.last||0)+1);
         e.touched=captured;
       },{fence});
-      if(local){progress=localPoint();showResume()}
+      if(local)progress=localPoint();
     }catch(e){report(e)}
   }
   async function acknowledge(item,event,data) {

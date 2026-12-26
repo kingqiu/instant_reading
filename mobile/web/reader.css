@@ -22,7 +22,7 @@ input::placeholder { color:var(--muted) }
   .primary:hover:not(:disabled) { background:#104c3d }
 }
 button svg, label svg { height:19px; width:19px; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; fill:none }
-.mast, .brand, .query, .shelf-heading, .tools, footer, .resume-head, #pager, #pdfPage { display:flex; align-items:center }
+.mast, .brand, .query, .shelf-heading, .tools, footer, #pager, #pdfPage { display:flex; align-items:center }
 .mast {
   padding:calc(12px + env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) 12px max(26px,env(safe-area-inset-left));
   gap:16px; min-height:64px; border-bottom:1px solid var(--line); color:var(--muted); font-size:14px;
@@ -67,11 +67,6 @@ aside { border-right:1px solid var(--line); background:var(--faint); padding-lef
 .query { background:white; border-radius:9px; border:1px solid var(--line); color:var(--muted); padding-left:12px }
 .query:focus-within { border-color:var(--acc); box-shadow:0 0 0 1px var(--acc) }
 #search { flex:1; background:none; border:none; padding:9px; color:var(--ink); outline:none }
-#resume { text-align:left; display:block; width:100%; padding:12px 15px; border-radius:10px; margin-top:13px; background:var(--acc); color:#fff }
-.resume-head { font-size:13px; font-weight:600; color:#fff2ca; gap:5px }
-.resume-head svg { width:16px; height:16px; fill:currentColor; stroke:none }
-#savedAt { margin-left:auto; color:#d9efe6; font-size:12px }
-#resume strong { padding-top:4px; line-height:1.42; font-size:17px }
 .shelf-heading { gap:9px; padding:12px 0 8px }
 .shelf-heading h1 { font-size:18px }
 #total { font-size:13px; color:var(--muted) }
@@ -82,7 +77,7 @@ button svg { vertical-align:middle; margin-top:-2px }
 .book[aria-current=true] { background:var(--tint); box-shadow:inset 3px 0 var(--acc) }
 .book img { flex:none; width:52px; height:61px; border-radius:5px; object-fit:cover }
 .book .copy { min-width:0; display:block; flex:1 }
-.book strong,#resume strong,.book .summary {
+.book strong,.book .summary {
   display:-webkit-box; -webkit-box-orient:vertical; overflow:hidden; -webkit-line-clamp:2
 }
 .book strong { font-size:17px; font-weight:650; line-height:1.45 }
@@ -254,7 +249,6 @@ footer { border-top:1px solid var(--line); padding-bottom:max(7px,env(safe-area-
 @media (max-height:490px) {
   #reader[data-kind=gallery] img { max-height:55vh }
   .filters { padding-top:8px }
-  #resume { margin-top:8px; padding:6px 10px }
   .shelf-heading { padding:0 }
 }
 #pairOptions { padding:0 6px; white-space:nowrap; margin-left:auto }

@@ -184,7 +184,8 @@ def run(pw, root, folder, desktop, link, kind, actual):
                 expect(phone.locator("#pairedTip")).to_be_hidden()
                 expect(admin.locator("#pending .pair")).to_have_count(0)
                 phone.screenshot(path=OUT/(name+"-return.png"),scale="css")
-                phone.locator("#resume").click()
+                expect(phone.locator("#resume")).to_have_count(0)
+                open_book(phone,"gallery")
                 expect(phone.locator("#counter")).to_have_text("2 / 2")
                 require(phone.locator("#content img").evaluate("async e=>{await e.decode();return e.naturalWidth>0}"),
                         "重启后媒体无法解码")

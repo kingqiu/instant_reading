@@ -88,7 +88,7 @@ def assets(role, permanent=False):
     html = (web / (role + ".html")).read_text(encoding="utf-8")
     if permanent:
         html = html.replace('<html lang="zh-Hans">', '<html lang="zh-Hans" data-edition="4C">')
-        html = html.replace('4B 试运行 · 虚拟资料', '4C 常驻版 R9.5B').replace('4B 试运行', '4C 常驻版 R9.5B')
+        html = html.replace('4B 试运行 · 虚拟资料', '4C 常驻版 R9.5C').replace('4B 试运行', '4C 常驻版 R9.5C')
         html = html.replace('打开轻阅4B.command', '打开轻阅4C.command')
         html = html.replace('只发布选中的虚拟资料，未连接正式笔记库。','连接电脑后，点星的资料会自动加入手机。也可以单独开放目录。')
         html = html.replace('过期后可在终端输入 r 并回车获取新码', '过期后可重新双击获取新码')

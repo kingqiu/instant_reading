@@ -119,7 +119,7 @@ function seal(reason, remember = false) {
   $('bookTabs').hidden=true;
   shelf = [];
   ++listSeq;
-  $('library').hidden = $('logout').hidden = $('resume').hidden = true;
+  $('library').hidden = $('logout').hidden = true;
   $('pairOptions').hidden = $('pairedTip').hidden = true;
   $('trustSheet').close();
   closeBook();
@@ -127,7 +127,7 @@ function seal(reason, remember = false) {
   $('books').replaceChildren();
   $('sectionFilter').replaceChildren();
   $('sectionFilter').hidden=true;
-  for (const id of ['device','resumeTitle','savedAt','total','invitation','intro','begin','toast']) $(id).textContent = '';
+  for (const id of ['device','total','invitation','intro','begin','toast']) $(id).textContent = '';
   gate(reason);
   if (ink?.waiting && reason==='offline') $('hint').textContent+=' 标注或想法待保存，请勿关闭页面。';
 }
@@ -268,7 +268,6 @@ async function verify() {
       if(conflict&&(!progress||!findBook(progress)))dismissConflict();
       $('books').replaceChildren();
       $('total').textContent='';
-      showResume();
       await list($('search').value.trim(),snapshot);
     } else if (data.revision !== revision || $('library').hidden || $('device').textContent !== (data.device || '')) {
       if (!$('library').hidden) seal('checking',!!book && book.directory===true);
@@ -467,18 +466,9 @@ function selectRow() {
   }
 }
 
-function showResume() {
-  const item = findBook(progress);
-  $('resume').hidden = !item || (!sharedReading && !belongs(item)) || !!$('search').value.trim() ||
-    !!(!sharedReading && item.section && $('sectionFilter').value && $('sectionFilter').value!==item.section);
-  $('savedAt').textContent = item ? same(item,progress)?at(item, progress.position):'有新版' : '';
-  $('resumeTitle').textContent = item ? item.title : '';
-}
-
 // 同一书架版本内修订号单调增加。心跳与搜索响应可能晚于手动保存返回。
 function updateProgress(value) {
   if (value && (!progress || value.rev > progress.rev)) progress = value;
-  showResume();
 }
 
 function image(src, alt) {
@@ -638,23 +628,11 @@ for(const id of ['favorites','directories'])$(id).onclick=()=>{
   $('books').replaceChildren();
   list('')
 };
-$('resume').onclick = () => {
-  const item=findBook(progress);
-  if (!item) return;
-  if (sharedReading && starShelf && !belongs(item)) {
-    directoryTab=!!item.section;
-    $('sectionFilter').value='';
-    list('');
-  }
-  // The detail response can be newer than the last heartbeat.
-  openBook(item,{entry:'resume',start:!sharedReading&&same(item,progress)?progress.position:undefined});
-};
 $('search').oninput = event => {
   clearTimeout(searchTimer);
   ++listSeq;
   $('books').replaceChildren();
   $('total').textContent = '';
-  $('resume').hidden = true;
   if (!event.isComposing) searchTimer = setTimeout(() => list($('search').value.trim()), 170);
 };
 $('refresh').onclick = () => offline?.local ? check() : list($('search').value.trim());
@@ -1114,7 +1092,9 @@ async function openBook(item,{start,originalRev,pending=null,entry=null,words=[]
   if (!$('chapter').hidden) article(words);
   ink?.open(inkEpoch===ink.epoch ? data.underlines : null);
   $('content').focus({preventScroll:true});
-  locate(start ?? book.start ?? 0, true);
+  // 旧试读书架只有一个保存点，仅在同一篇、同一版本时使用。
+  const legacyStart = !sharedReading && same(book, data.progress) ? data.progress.position : 0;
+  locate(start ?? book.start ?? legacyStart, true);
   if(data.fromDisk&&!offline.local)ink?.refresh();
   // In-memory gestures still belong to their original online continuity.
   if(!pending||!same(pending,book)||pending.continuity!==continuity)return;
